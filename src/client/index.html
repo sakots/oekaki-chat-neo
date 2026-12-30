@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>絵チャNEO</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/main.js"></script>
+</head>
+<body>
+  <main id="lobby" class="card" hidden>
+    <h1>絵チャNEO</h1>
+    <p>部屋を作ってURLを共有すると、集まった人と同じ絵を描けます。</p>
+    <button id="create-room" class="primary" type="button">部屋を作る</button>
+  </main>
+
+  <main id="entry" class="card" hidden>
+    <h1>絵チャNEO</h1>
+    <form id="entry-form">
+      <label for="name">表示名（20文字まで）</label>
+      <input id="name" autocomplete="nickname" required>
+      <p id="entry-error" class="error" role="alert"></p>
+      <button id="enter" class="primary" type="submit">入室</button>
+    </form>
+  </main>
+
+  <div id="room" hidden>
+    <header>
+      <form id="tools">
+        <fieldset class="switch">
+          <legend>道具</legend>
+          <label><input type="radio" name="tool" value="pen" checked><span>ペン</span></label>
+          <label><input type="radio" name="tool" value="eraser"><span>消しゴム</span></label>
+        </fieldset>
+        <label>色 <input id="color" type="color" value="#2b2b33"></label>
+        <div id="palette" role="group" aria-label="色見本"></div>
+        <label>太さ <input id="size" type="range" min="1"><output id="size-value" for="size"></output></label>
+      </form>
+      <div class="share">
+        <label>部屋のURL <input id="room-url" readonly></label>
+        <button id="copy-url" type="button">コピー</button>
+      </div>
+      <p id="status" role="status"></p>
+    </header>
+    <main id="stage">
+      <canvas id="canvas" aria-label="お絵かきキャンバス"></canvas>
+    </main>
+  </div>
+</body>
+</html>
