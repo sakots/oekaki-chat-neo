@@ -46,6 +46,13 @@ test('範囲外の描画操作を断る', () => {
   for (const change of invalid) assert.equal(draw(change), null, JSON.stringify(change).slice(0, 60));
 });
 
+test('発言は1〜500文字を受け取る', () => {
+  const chat = (text: unknown) => parse({ type: 'chat', id: 'a-1', text });
+  assert.deepEqual(chat(' <b>やあ</b> '), { type: 'chat', id: 'a-1', text: '<b>やあ</b>' });
+  assert.ok(chat('🎨'.repeat(500)));
+  for (const text of ['', '  ', 'あ'.repeat(501), 1]) assert.equal(chat(text), null);
+});
+
 test('JSONでないデータや知らない種類を断る', () => {
   for (const raw of ['{', 'null', '1', '[]', '{"type":"unknown"}', '{"type":"draw"}']) {
     assert.equal(parseClientMessage(raw), null, raw);

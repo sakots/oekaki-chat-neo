@@ -46,6 +46,13 @@
     <main id="stage">
       <canvas id="canvas" aria-label="お絵かきキャンバス"></canvas>
     </main>
+    <aside aria-label="チャット">
+      <ol id="chat-log" role="log" tabindex="0" aria-label="会話"></ol>
+      <form id="chat-form">
+        <input id="chat-text" aria-label="発言" placeholder="発言する" autocomplete="off">
+        <button type="submit">送信</button>
+      </form>
+    </aside>
   </div>
 </body>
 </html>

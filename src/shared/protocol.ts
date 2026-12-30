@@ -4,6 +4,7 @@ export const MAX_SIZE = 64;
 /** 1つの操作に入れられる点の数 */
 export const MAX_POINTS = 256;
 export const MAX_NAME_LENGTH = 20;
+export const MAX_CHAT_LENGTH = 500;
 export const MAX_MEMBERS = 30;
 export const HEARTBEAT_INTERVAL = 10_000;
 
@@ -24,14 +25,24 @@ export interface SequencedOp extends DrawOp {
   seq: number;
 }
 
+export interface ChatMessage {
+  id: string;
+  name: string;
+  text: string;
+  /** サーバーが受理した時刻（UNIX時間、ミリ秒） */
+  at: number;
+}
+
 export type ClientMessage =
   | { type: 'join'; room: string; name: string }
-  | { type: 'draw'; op: DrawOp };
+  | { type: 'draw'; op: DrawOp }
+  | { type: 'chat'; id: string; text: string };
 
 export type ServerMessage =
-  | { type: 'welcome'; ops: SequencedOp[] }
+  | { type: 'welcome'; ops: SequencedOp[]; chats: ChatMessage[] }
   | { type: 'draw'; op: SequencedOp }
-  /** 操作を1つ断った。接続は続く */
+  | { type: 'chat'; chat: ChatMessage }
+  /** 操作か発言を1つ断った。接続は続く */
   | { type: 'rejected'; id: string; reason: string }
   /** 接続を断った。この後に切断する */
   | { type: 'refused'; reason: string }
@@ -107,6 +118,10 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case 'draw': {
       const op = parseDrawOp(value.op);
       return op && { type: 'draw', op };
+    }
+    case 'chat': {
+      const text = parseText(value.text, MAX_CHAT_LENGTH);
+      return isMessageId(value.id) && text !== null ? { type: 'chat', id: value.id, text } : null;
     }
     default:
       return null;

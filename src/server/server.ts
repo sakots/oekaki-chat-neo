@@ -58,7 +58,8 @@ export function createServer(clientDir: URL): http.Server {
 
 function acceptConnection(rooms: Map<string, Room>, socket: WebSocket): void {
   const drawLimit = new RateLimit(60, 600);
-  let joined: { id: string; room: Room } | undefined;
+  const chatLimit = new RateLimit(1, 10);
+  let joined: { id: string; name: string; room: Room } | undefined;
 
   const deliver: Send = (data) => {
     if (socket.readyState !== WebSocket.OPEN) return;
@@ -71,7 +72,7 @@ function acceptConnection(rooms: Map<string, Room>, socket: WebSocket): void {
     socket.close(1008);
   };
 
-  const join = ({ room: id }: Extract<ClientMessage, { type: 'join' }>) => {
+  const join = ({ room: id, name }: Extract<ClientMessage, { type: 'join' }>) => {
     let room = rooms.get(id);
     if (!room) {
       if (rooms.size >= MAX_ROOMS) return refuse('サーバーの部屋の数が上限に達しています。');
@@ -79,7 +80,7 @@ function acceptConnection(rooms: Map<string, Room>, socket: WebSocket): void {
       rooms.set(id, room);
     }
     if (room.memberCount >= MAX_MEMBERS) return refuse('この部屋は満員です。');
-    joined = { id, room };
+    joined = { id, name, room };
     room.join(deliver);
   };
 
@@ -92,12 +93,18 @@ function acceptConnection(rooms: Map<string, Room>, socket: WebSocket): void {
     }
   };
 
+  const chat = ({ name, room }: { name: string; room: Room }, { id, text }: { id: string; text: string }) => {
+    if (chatLimit.take()) room.chat({ id, name, text, at: Date.now() });
+    else send(socket, { type: 'rejected', id, reason: '続けて発言しすぎています。少し待ってから送ってください。' });
+  };
+
   socket.on('message', (data, isBinary) => {
     // close() の後も、相手が応じるまでは届く
     if (socket.readyState !== WebSocket.OPEN) return;
     const message = isBinary ? null : parseClientMessage(String(data));
     if (message?.type === 'join' && !joined) join(message);
     else if (message?.type === 'draw' && joined) draw(joined.room, message.op);
+    else if (message?.type === 'chat' && joined) chat(joined, message);
     else refuse('通信の内容が正しくありません。ページを再読み込みしてください。');
   });
   // 大きすぎる受信などの後始末は close で行う。未処理の error でサーバーを止めない
