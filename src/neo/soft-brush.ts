@@ -38,6 +38,8 @@ export type Paint = (x: number, y: number, kernel: Kernel, x0: number, y0: numbe
 export function createSoftBrush(target: StrokeTarget, spacing: number, paint: Paint): Brush {
   const { data, base, width, height, locked } = target;
   const kernel = kernelOf(target.size);
+  const pixels = new Uint32Array(data.buffer);
+  const basePixels = new Uint32Array(base.buffer);
   // 直前に進んだドットと、直前に処理した位置
   let visited: [number, number] = [0, 0];
   let anchor: [number, number] = [0, 0];
@@ -57,7 +59,7 @@ export function createSoftBrush(target: StrokeTarget, spacing: number, paint: Pa
       // マスクされた画素を戻す。次に打つときに拾う色も変えない
       for (let py = y0; py < y1; py++) {
         for (let position = py * width + x0; position < py * width + x1; position++) {
-          if (locked[position]) data.set(base.subarray(position * 4, position * 4 + 4), position * 4);
+          if (locked[position]) pixels[position] = basePixels[position]!;
         }
       }
     }
