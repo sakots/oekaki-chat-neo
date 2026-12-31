@@ -1,6 +1,6 @@
 import { MAX_NAME_LENGTH, isRoomId } from '../shared/protocol.ts';
 import type { ServerMessage } from '../shared/protocol.ts';
-import { setUpBoard } from './board.ts';
+import { setUpBoard, unpackPicture } from './board.ts';
 import { setUpChat } from './chat.ts';
 import { Connection } from './connection.ts';
 import { element } from './dom.ts';
@@ -35,20 +35,33 @@ function setUpRoom(room: string): void {
 
   let connection: Connection | undefined;
   let noticeTimer = 0;
-  const board = setUpBoard((op) => connection?.send({ type: 'draw', op }), nextId);
+  /** 接続をやり直すたびに変わる番号 */
+  let visits = 0;
+  const board = setUpBoard((message) => connection?.send(message), nextId);
   const chat = setUpChat((message) => connection?.send(message), nextId);
 
-  function receive(message: ServerMessage): void {
+  async function receive(message: ServerMessage): Promise<void> {
     switch (message.type) {
-      case 'welcome':
+      case 'welcome': {
+        const visit = visits;
+        const picture = await unpackPicture(message.baked);
+        // 展開を待つ間に切断した
+        if (visit !== visits) return;
         entry.hidden = true;
         roomView.hidden = false;
-        status.textContent = '';
-        board.restore(message.ops);
+        board.restore(picture, message);
         chat.restore(message.chats);
+        status.textContent = '';
         break;
-      case 'draw':
-        if (!board.confirm(message.op)) connection?.reconnect();
+      }
+      case 'op':
+        if (!board.confirm(message.seq, message.op)) connection?.reconnect();
+        break;
+      case 'live':
+        board.showLive(message);
+        break;
+      case 'cancel':
+        board.cancelLive(message.id);
         break;
       case 'chat':
         chat.append([message.chat]);
@@ -56,6 +69,7 @@ function setUpRoom(room: string): void {
       case 'rejected':
         board.reject(message.id);
         chat.reject(message.id);
+        if (message.reason === '') break;
         status.textContent = message.reason;
         clearTimeout(noticeTimer);
         noticeTimer = window.setTimeout(() => (status.textContent = ''), 5000);
@@ -72,6 +86,7 @@ function setUpRoom(room: string): void {
   }
 
   function disconnected(): void {
+    visits++;
     clearTimeout(noticeTimer);
     board.disable();
     chat.disable();

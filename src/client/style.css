@@ -1,3 +1,5 @@
+@import "../neo/neo.css";
+
 :root {
   --desk: #c9d3cf;
   --panel: #f6f4ec;
@@ -94,112 +96,42 @@ button:disabled {
   min-width: 0;
   min-height: 0;
   display: grid;
-  grid-template: "header header" auto "stage chat" minmax(0, 1fr) / minmax(0, 1fr) 280px;
+  grid-template: "neo chat" minmax(0, 1fr) / minmax(0, 1fr) 280px;
 }
 
-header {
-  grid-area: header;
+.NEO {
+  grid-area: neo;
+  min-width: 0;
+  min-height: 0;
+}
+
+#share {
   display: flex;
-  flex-wrap: wrap;
+  flex: 1;
   align-items: center;
-  gap: 6px 20px;
-  padding: 6px 12px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--line);
+  gap: 6px;
+  min-width: 0;
+  margin-left: 12px;
+  font-size: 13px;
+  white-space: nowrap;
 }
 
-#tools,
-.share,
-#tools label {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-}
-
-#tools {
-  gap: 6px 16px;
-}
-
-.switch {
-  display: flex;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.switch legend,
-.switch input {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.switch span {
-  padding: 4px 12px;
-  border: 1px solid var(--line);
-  background: #fff;
-  cursor: pointer;
-}
-
-.switch :checked + span {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: #fff;
-}
-
-.switch :focus-visible + span {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-#color {
-  width: 36px;
-  height: 28px;
-  padding: 0;
-}
-
-#palette {
-  display: flex;
-}
-
-#palette button {
-  width: 22px;
-  height: 28px;
-  padding: 0;
-  border-radius: 0;
-}
-
-#size-value {
-  width: 2em;
-  text-align: right;
+#room-url {
+  width: 200px;
 }
 
 #status {
-  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-weight: bold;
   color: var(--alert);
 }
 
-#stage {
-  grid-area: stage;
-  container-type: size;
-  display: grid;
-  place-items: center;
-  margin: 12px;
-}
-
-/* 縦横比（1280:800）を保ったまま、領域いっぱいに広げる */
-#canvas {
-  display: block;
-  width: min(100cqw, 160cqh);
-  aspect-ratio: 1280 / 800;
-  background: #fff;
+#neo-canvas {
   cursor: crosshair;
-  touch-action: none;
 }
 
-#canvas.offline {
+#neo-canvas.offline {
   opacity: 0.6;
   cursor: not-allowed;
 }
@@ -252,7 +184,7 @@ aside {
 
 @media (max-width: 760px) {
   #room {
-    grid-template: "header" auto "stage" minmax(0, 1fr) "chat" 34dvh / minmax(0, 1fr);
+    grid-template: "neo" minmax(0, 1fr) "chat" 34dvh / minmax(0, 1fr);
   }
 
   aside {

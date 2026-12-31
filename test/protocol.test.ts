@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { MAX_POINTS, parseClientMessage } from '../src/shared/protocol.ts';
+import { MAX_LIVE_POINTS, parseClientMessage } from '../src/shared/protocol.ts';
 
-const op = { id: 'a-1', tool: 'pen', color: '#112233', size: 4, points: [1, 2, 3.5, 4] };
 const parse = (value: unknown) => parseClientMessage(JSON.stringify(value));
-const draw = (change: object) => parse({ type: 'draw', op: { ...op, ...change } });
 
 test('入室要求の表示名は前後の空白を除いて受け取る', () => {
   assert.deepEqual(parse({ type: 'join', room: 'room_1-A', name: ' さこつ ' }), {
@@ -24,26 +22,12 @@ test('不正な入室要求を断る', () => {
   }
 });
 
-test('描画操作は決めた項目だけを受け取る', () => {
-  assert.deepEqual(draw({ extra: 'x' }), { type: 'draw', op });
-});
-
-test('範囲外の描画操作を断る', () => {
-  const invalid = [
-    { id: '' },
-    { id: 'a'.repeat(41) },
-    { tool: 'fill' },
-    { color: 'red' },
-    { size: 0 },
-    { size: 65 },
-    { size: 1.5 },
-    { points: [] },
-    { points: [1, 2, 3] },
-    { points: [1, null] },
-    { points: [1e9, 0] },
-    { points: Array(MAX_POINTS * 2 + 2).fill(1) },
-  ];
-  for (const change of invalid) assert.equal(draw(change), null, JSON.stringify(change).slice(0, 60));
+test('途中の線は、描き方と点を検証する', () => {
+  const style = { layer: '0', tool: 0, draw: 0, color: '#112233', alpha: 255, size: 4, mask: null, texture: 0 };
+  assert.deepEqual(parse({ type: 'live', id: 'a', style, points: [1, 2] }), { type: 'live', id: 'a', style, points: [1, 2] });
+  assert.deepEqual(parse({ type: 'live', id: 'a', points: [1, 2] }), { type: 'live', id: 'a', points: [1, 2] });
+  assert.equal(parse({ type: 'live', id: 'a', style: { ...style, size: 99 }, points: [1, 2] }), null);
+  assert.equal(parse({ type: 'live', id: 'a', points: Array(MAX_LIVE_POINTS * 2 + 2).fill(1) }), null);
 });
 
 test('発言は1〜500文字を受け取る', () => {
@@ -54,7 +38,7 @@ test('発言は1〜500文字を受け取る', () => {
 });
 
 test('JSONでないデータや知らない種類を断る', () => {
-  for (const raw of ['{', 'null', '1', '[]', '{"type":"unknown"}', '{"type":"draw"}']) {
+  for (const raw of ['{', 'null', '1', '[]', '{"type":"unknown"}', '{"type":"op"}']) {
     assert.equal(parseClientMessage(raw), null, raw);
   }
 });

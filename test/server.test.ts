@@ -2,11 +2,15 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { after, before, test } from 'node:test';
+import { inflateSync } from 'node:zlib';
 import { WebSocket } from 'ws';
-import { Room } from '../src/server/room.ts';
+import { Room, WINDOW } from '../src/server/room.ts';
 import { createServer } from '../src/server/server.ts';
+import type { Op, StrokeOp } from '../src/shared/op.ts';
+import { Picture } from '../src/shared/picture.ts';
 import { MAX_MEMBERS } from '../src/shared/protocol.ts';
-import type { ChatMessage, DrawOp, SequencedOp, ServerMessage } from '../src/shared/protocol.ts';
+import type { ChatMessage, ServerMessage } from '../src/shared/protocol.ts';
+import { createRandom, randomOp } from './random-ops.ts';
 
 const server = createServer(new URL('../src/client/', import.meta.url));
 let port = 0;
@@ -21,13 +25,9 @@ after(() => {
   server.close();
 });
 
-const op = (id: string, change: Partial<DrawOp> = {}): DrawOp => ({
-  id,
-  tool: 'pen',
-  color: '#000000',
-  size: 4,
-  points: [0, 0, 10, 10],
-  ...change,
+const style = { layer: '0', tool: 0, draw: 0, color: '#000000', alpha: 255, size: 4, mask: null, texture: 0 };
+const op = (id: string, change: Partial<StrokeOp> = {}): StrokeOp => ({
+  type: 'stroke', id, ...style, points: [0, 0, 10, 10], ...change,
 });
 
 class Client {
@@ -46,8 +46,8 @@ class Client {
     this.socket.send(typeof message === 'string' ? message : JSON.stringify(message));
   }
 
-  draw(id: string, change?: Partial<DrawOp>) {
-    this.send({ type: 'draw', op: op(id, change) });
+  draw(id: string, change?: Partial<StrokeOp>) {
+    this.send({ type: 'op', op: op(id, change) });
   }
 
   async until(done: () => boolean) {
@@ -62,8 +62,8 @@ class Client {
   }
 
   /** 履歴と、その後に届いた操作をつないだもの */
-  ops(): SequencedOp[] {
-    return [...this.of('welcome').flatMap(({ ops }) => ops), ...this.of('draw').map(({ op }) => op)];
+  ops(): Op[] {
+    return [...this.of('welcome').flatMap(({ ops }) => ops), ...this.of('op').map(({ op }) => op)];
   }
 
   chats(): ChatMessage[] {
@@ -87,16 +87,16 @@ async function join(room: string, name = '名前') {
 test('同時に描いても、途中で入室しても、全員に同じ順序で届く', async () => {
   const [a, b] = await Promise.all([join('order'), join('order')]);
   let late: Promise<Client> | undefined;
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 50; i++) {
     a.draw(`a-${i}`);
-    b.draw(`b-${i}`, { tool: 'eraser' });
-    if (i === 50) late = join('order');
+    b.draw(`b-${i}`, { tool: 15 });
+    if (i === 25) late = join('order');
     if (i % 10 === 0) await new Promise((resolve) => setImmediate(resolve));
   }
   const c = await late!;
-  for (const client of [a, b, c]) await client.until(() => client.ops().length >= 200);
+  for (const client of [a, b, c]) await client.until(() => client.ops().length === 100);
 
-  assert.deepEqual(a.ops().map(({ seq }) => seq), Array.from({ length: 200 }, (_, i) => i + 1));
+  assert.deepEqual(a.of('op').map(({ seq }) => seq), Array.from({ length: 100 }, (_, i) => i + 1));
   assert.deepEqual(b.ops(), a.ops());
   assert.deepEqual(c.ops(), a.ops());
 });
@@ -165,7 +165,7 @@ test('別の部屋には描画も会話も届かない', async () => {
 });
 
 test('不正なデータを送った接続を閉じる', async () => {
-  const invalid = ['{', { type: 'draw', op: op('bad', { size: 999 }) }, { type: 'join', room: 'other', name: 'n' }];
+  const invalid = ['{', { type: 'op', op: op('bad', { size: 999 }) }, { type: 'join', room: 'other', name: 'n' }];
   for (const message of invalid) {
     const client = await join('invalid');
     client.send(message);
@@ -184,8 +184,8 @@ test('入室する前の描画を断る', async () => {
 
 test('送信頻度の上限を超えた操作は誰にも届かない', async () => {
   const [a, b] = await Promise.all([join('flood'), join('flood')]);
-  for (let i = 0; i < 900; i++) a.draw(`f-${i}`);
-  await a.until(() => a.ops().length + a.of('rejected').length === 900);
+  for (let i = 0; i < 200; i++) a.draw(`f-${i}`);
+  await a.until(() => a.ops().length + a.of('rejected').length === 200);
   assert.ok(a.of('rejected').length > 0);
   await b.until(() => b.ops().length === a.ops().length);
   assert.deepEqual(b.ops(), a.ops());
@@ -204,11 +204,61 @@ test('別のサイトからの接続を断る', async () => {
   await once(same.socket, 'open');
 });
 
-test('履歴の上限に達した部屋は操作を受理しない', () => {
-  const room = new Room(200);
-  assert.equal(room.draw(op('1')), 'accepted');
-  assert.equal(room.draw(op('2')), 'accepted');
-  assert.equal(room.draw(op('3')), 'full');
+test('途中の線は他の人だけに中継し、切断したら取り消す', async () => {
+  const [a, b] = await Promise.all([join('live'), join('live')]);
+  a.send({ type: 'live', id: 'l-1', style, points: [1, 1] });
+  a.send({ type: 'live', id: 'l-1', points: [2, 2] });
+  a.send({ type: 'live', id: 'other', points: [3, 3] });
+  await b.until(() => b.of('live').length === 2);
+  assert.deepEqual(b.of('live').map(({ id, points }) => [id, points]), [['l-1', [1, 1]], ['l-1', [2, 2]]]);
+  await a.leave();
+  await b.until(() => b.of('cancel').length === 1);
+  assert.deepEqual([b.of('cancel')[0]!.id, a.of('live').length], ['l-1', 0]);
+});
+
+test('確定した線は、切断しても取り消さない', async () => {
+  const [a, b] = await Promise.all([join('live-done'), join('live-done')]);
+  a.send({ type: 'live', id: 'l-1', style, points: [0, 0] });
+  a.draw('l-1');
+  await a.until(() => a.ops().length === 1);
+  await a.leave();
+  b.draw('b-1');
+  await b.until(() => b.ops().length === 2);
+  assert.equal(b.of('cancel').length, 0);
+});
+
+test('古い操作を焼き込んだ後に入室しても、最初から描いた絵と一致する', () => {
+  const room = new Room();
+  const expected = new Picture();
+  const random = createRandom(3);
+  const ops: Op[] = [{ type: 'add', id: 'extra' }, { type: 'remove', id: 'r', layer: '1' }];
+  for (let i = 0; i < WINDOW + 60; i++) ops.push(randomOp(random, `b-${i}`, ['0', 'extra']));
+  for (const op of ops) {
+    room.submit(op);
+    expected.apply(op);
+  }
+  let welcome = '';
+  room.join((data) => (welcome = data));
+  const { seq, baked, ops: recent } = JSON.parse(welcome) as Extract<ServerMessage, { type: 'welcome' }>;
+  assert.deepEqual([seq, recent.length], [ops.length, WINDOW]);
+  const data = new Uint8ClampedArray(inflateSync(Buffer.from(baked!.pixels, 'base64')));
+  const size = data.length / baked!.layers.length;
+  const picture = new Picture(baked!.state, baked!.layers.map((id, i) => [id, data.slice(i * size, (i + 1) * size)]));
+  for (const op of recent) picture.apply(op);
+  assert.deepEqual(picture.state, expected.state);
+  for (const { id } of expected.state.layers) {
+    assert.ok(Buffer.from(picture.pixelsOf(id).buffer).equals(Buffer.from(expected.pixelsOf(id).buffer)));
+  }
+});
+
+test('レイヤーの枚数を1〜10枚に保つ', () => {
+  const room = new Room();
+  for (let i = 0; i < 8; i++) assert.equal(room.submit({ type: 'add', id: `l${i}` }), undefined);
+  assert.ok(room.submit({ type: 'add', id: 'over' }));
+  for (const layer of ['0', '1', 'l0', 'l1', 'l2', 'l3', 'l4', 'l5', 'l6']) {
+    assert.equal(room.submit({ type: 'remove', id: `r-${layer}`, layer }), undefined);
+  }
+  assert.ok(room.submit({ type: 'remove', id: 'last', layer: 'l7' }));
 });
 
 test('部屋のURLで画面を返し、知らないURLは404にする', async () => {

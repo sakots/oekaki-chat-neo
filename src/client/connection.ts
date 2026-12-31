@@ -7,17 +7,19 @@ const MAX_RETRY_DELAY = 5000;
 /** 部屋への接続。切れたら、断られるまで自動でつなぎ直す */
 export class Connection {
   readonly #join: ClientMessage;
-  readonly #onMessage: (message: ServerMessage) => void;
+  readonly #onMessage: (message: ServerMessage) => void | Promise<void>;
   readonly #onDisconnect: () => void;
   #socket: WebSocket | undefined;
   #silenceTimer = 0;
   #retryTimer = 0;
   #retryDelay = 500;
+  /** 入室時の絵の展開を待つ間に届いた分も、届いた順に渡す */
+  #handling = Promise.resolve();
 
   constructor(
     room: string,
     name: string,
-    onMessage: (message: ServerMessage) => void,
+    onMessage: (message: ServerMessage) => void | Promise<void>,
     onDisconnect: () => void,
   ) {
     this.#join = { type: 'join', room, name };
@@ -58,12 +60,14 @@ export class Connection {
       if (socket === this.#socket) this.reconnect();
     };
     socket.onmessage = ({ data }: MessageEvent<string>) => {
-      if (socket !== this.#socket) return;
-      this.#watchSilence();
-      const message = JSON.parse(data) as ServerMessage;
-      if (message.type === 'welcome') this.#retryDelay = 500;
-      if (message.type === 'refused') this.close();
-      this.#onMessage(message);
+      if (socket === this.#socket) this.#watchSilence();
+      this.#handling = this.#handling.then(() => {
+        if (socket !== this.#socket) return;
+        const message = JSON.parse(data) as ServerMessage;
+        if (message.type === 'welcome') this.#retryDelay = 500;
+        if (message.type === 'refused') this.close();
+        return this.#onMessage(message);
+      });
     };
   }
 

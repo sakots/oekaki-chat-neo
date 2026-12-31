@@ -2,13 +2,14 @@ import { readFile } from 'node:fs/promises';
 import * as http from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import { HEARTBEAT_INTERVAL, MAX_MEMBERS, isRoomId, parseClientMessage } from '../shared/protocol.ts';
-import type { ClientMessage, DrawOp, ServerMessage } from '../shared/protocol.ts';
+import type { Op } from '../shared/op.ts';
+import type { ClientMessage, LiveMessage, ServerMessage } from '../shared/protocol.ts';
 import { RateLimit } from './rate-limit.ts';
 import { Room } from './room.ts';
 import type { Send } from './room.ts';
 
 const MAX_ROOMS = 50;
-const MAX_PAYLOAD = 16 * 1024;
+const MAX_PAYLOAD = 64 * 1024;
 /** 送信待ちがこれを超えた接続は切り、再接続で同期させる。履歴の一括送信より大きくする */
 const MAX_BUFFERED = 32 * 1024 * 1024;
 
@@ -57,9 +58,12 @@ export function createServer(clientDir: URL): http.Server {
 }
 
 function acceptConnection(rooms: Map<string, Room>, socket: WebSocket): void {
-  const drawLimit = new RateLimit(60, 600);
+  const opLimit = new RateLimit(10, 120);
+  const liveLimit = new RateLimit(60, 600);
   const chatLimit = new RateLimit(1, 10);
   let joined: { id: string; name: string; room: Room } | undefined;
+  /** 中継している途中の線 */
+  let liveId: string | undefined;
 
   const deliver: Send = (data) => {
     if (socket.readyState !== WebSocket.OPEN) return;
@@ -84,13 +88,28 @@ function acceptConnection(rooms: Map<string, Room>, socket: WebSocket): void {
     room.join(deliver);
   };
 
-  const draw = (room: Room, op: DrawOp) => {
-    if (!drawLimit.take()) {
-      send(socket, { type: 'rejected', id: op.id, reason: '描く量が多すぎるため、一部の線を取り消しました。' });
-    } else if (room.draw(op) === 'full') {
-      const reason = 'この部屋に描ける量の上限に達しました。新しい部屋を作ってください。';
+  const submit = (room: Room, op: Op) => {
+    const reason = opLimit.take() ? room.submit(op) : '続けて操作しすぎているため、一部の操作を取り消しました。';
+    if (reason !== undefined) {
       send(socket, { type: 'rejected', id: op.id, reason });
+      if (liveId === op.id) cancelLive(room);
     }
+    if (liveId === op.id) liveId = undefined;
+  };
+
+  const relayLive = (room: Room, message: LiveMessage) => {
+    if (message.style) {
+      cancelLive(room);
+      liveId = message.id;
+    }
+    // 上限を超えた分は中継しない。確定した線は全員に届くので、絵は食い違わない
+    if (message.id === liveId && liveLimit.take()) room.broadcast(JSON.stringify(message), deliver);
+  };
+
+  const cancelLive = (room: Room) => {
+    if (liveId === undefined) return;
+    room.broadcast(JSON.stringify({ type: 'cancel', id: liveId } satisfies ServerMessage), deliver);
+    liveId = undefined;
   };
 
   const chat = ({ name, room }: { name: string; room: Room }, { id, text }: { id: string; text: string }) => {
@@ -103,7 +122,8 @@ function acceptConnection(rooms: Map<string, Room>, socket: WebSocket): void {
     if (socket.readyState !== WebSocket.OPEN) return;
     const message = isBinary ? null : parseClientMessage(String(data));
     if (message?.type === 'join' && !joined) join(message);
-    else if (message?.type === 'draw' && joined) draw(joined.room, message.op);
+    else if (message?.type === 'op' && joined) submit(joined.room, message.op);
+    else if (message?.type === 'live' && joined) relayLive(joined.room, message);
     else if (message?.type === 'chat' && joined) chat(joined, message);
     else refuse('通信の内容が正しくありません。ページを再読み込みしてください。');
   });
@@ -112,6 +132,7 @@ function acceptConnection(rooms: Map<string, Room>, socket: WebSocket): void {
   socket.on('close', () => {
     if (!joined) return;
     joined.room.leave(deliver);
+    cancelLive(joined.room);
     if (joined.room.isDisposable) rooms.delete(joined.id);
   });
 }

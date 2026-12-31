@@ -1,152 +1,246 @@
-import { CANVAS_HEIGHT, CANVAS_WIDTH, MAX_SIZE, clampX, clampY } from '../shared/protocol.ts';
-import type { DrawOp, SequencedOp, Tool } from '../shared/protocol.ts';
+import { MAX_LAYER_ALPHA } from '../neo/blend.ts';
+import { createRightButton } from '../neo/right-button.ts';
+import { createSurface } from '../neo/surface.ts';
+import { deliverTaps } from '../neo/tap.ts';
+import { createToolbar } from '../neo/toolbar.ts';
+import { createTopbar } from '../neo/topbar.ts';
+import { createView } from '../neo/view.ts';
+import { keepInside } from '../neo/window.ts';
+import { TILE_COLUMNS, TILE_COUNT, tileRect } from '../shared/footprint.ts';
+import { CANVAS_HEIGHT, CANVAS_WIDTH, MAX_LAYER_NAME_LENGTH } from '../shared/op.ts';
+import type { LineStyle, Op } from '../shared/op.ts';
+import { Picture } from '../shared/picture.ts';
+import type { LayerInfo } from '../shared/picture.ts';
+import { MAX_LIVE_POINTS } from '../shared/protocol.ts';
+import type { BakedPicture, ClientMessage, LiveMessage, ServerMessage } from '../shared/protocol.ts';
 import { element } from './dom.ts';
 import { OpLog } from './op-log.ts';
-import { clear, drawOp } from './render.ts';
-import { Stroke } from './stroke.ts';
+import { setUpPainter } from './painter.ts';
+import { Timeline } from './timeline.ts';
 
-const SEND_INTERVAL = 40;
-const PALETTE = [
-  '#2b2b33', '#7a7f8a', '#ffffff', '#c8372d', '#ef8a3c', '#f4cf4f',
-  '#5da04f', '#3f9fb5', '#3a5fa8', '#7d529e', '#f0a3b5', '#f6d7bd',
-];
+const LIVE_INTERVAL = 40;
+const PAPER = '#ffffff';
 
-export function setUpBoard(send: (op: DrawOp) => void, nextId: () => string) {
-  const canvas = element<HTMLCanvasElement>('canvas');
-  const base = document.createElement('canvas');
-  canvas.width = base.width = CANVAS_WIDTH;
-  canvas.height = base.height = CANVAS_HEIGHT;
-  const view = canvas.getContext('2d', { alpha: false })!;
-  // GPUの違いで輪郭の画素が変わらないように、確定した絵はCPUで描く
-  const confirmed = base.getContext('2d', { alpha: false, willReadFrequently: true })!;
-  const currentPen = setUpTools();
+type WithoutId<T> = T extends unknown ? Omit<T, 'id'> : never;
+
+/** ツールから絵を変えるための窓口 */
+export interface Board {
+  readonly online: boolean;
+  /** 表示している絵（RGBA） */
+  readonly display: Uint8ClampedArray;
+  /** レイヤーの画素。まだ何も描いていなければ undefined */
+  pixels(layer: string): Uint8ClampedArray | undefined;
+  submit(op: WithoutId<Op>): void;
+  /** 線を引き始め、IDを返す。点は `extendStroke` で渡す */
+  beginStroke(style: LineStyle): string;
+  extendStroke(id: string, points: readonly number[]): void;
+  finishStroke(id: string, style: LineStyle, points: number[]): void;
+}
+
+export function setUpBoard(send: (message: ClientMessage) => void, nextId: () => string) {
+  const canvas = element<HTMLCanvasElement>('neo-canvas');
+  const container = element('neo-container');
+  canvas.width = CANVAS_WIDTH;
+  canvas.height = CANVAS_HEIGHT;
 
   const log = new OpLog();
   let online = false;
-  let active: { pointerId: number; pen: ReturnType<typeof currentPen>; stroke: Stroke; timer: number } | undefined;
   let frame = 0;
+  const requestRender = () => {
+    frame ||= requestAnimationFrame(render);
+  };
+  const timeline = new Timeline(requestRender);
+  const surface = createSurface(canvas, PAPER);
+  /** 不透明度のバーを動かしてから、確定するまでの自分の表示 */
+  let previewed: { layer: string; alpha: number; id?: string } | undefined;
+  let shownLayers: readonly LayerInfo[] = [];
+  /** まだ送っていない、描いている線の続き */
+  let live: LiveMessage | undefined;
+  let liveTimer = 0;
+
+  function layers(): readonly LayerInfo[] {
+    const { layers } = timeline.state;
+    const preview = previewed;
+    return preview ? layers.map((layer) => (layer.id === preview.layer ? { ...layer, alpha: preview.alpha } : layer)) : layers;
+  }
 
   function render(): void {
     frame = 0;
-    view.drawImage(base, 0, 0);
-    for (const op of log.pending) drawOp(view, op);
-    if (active) drawOp(view, { ...active.pen, points: active.stroke.points });
+    const shown = layers().map(({ id, alpha, mode }) => ({ alpha, mode, data: timeline.pixels(id) }));
+    const { dirty } = timeline;
+    for (let tile = 0; tile < TILE_COUNT; tile++) {
+      if (dirty[tile] === 0) continue;
+      // 横に並んだタイルはまとめて描く
+      const first = tile;
+      while ((tile + 1) % TILE_COLUMNS !== 0 && dirty[tile + 1] === 1) tile++;
+      surface.show({ ...tileRect(first), right: tileRect(tile).right }, shown);
+    }
+    dirty.fill(0);
   }
 
-  function requestRender(): void {
-    frame ||= requestAnimationFrame(render);
-  }
-
-  function addPoint(stroke: Stroke, event: PointerEvent): void {
-    const rect = canvas.getBoundingClientRect();
-    const x = ((event.clientX - rect.left) / rect.width) * CANVAS_WIDTH;
-    const y = ((event.clientY - rect.top) / rect.height) * CANVAS_HEIGHT;
-    stroke.add(clampX(Math.round(x * 10) / 10), clampY(Math.round(y * 10) / 10));
-  }
-
-  function finish(): void {
-    if (!active) return;
-    clearInterval(active.timer);
-    active.stroke.flush();
-    active = undefined;
+  function updateLayers(): void {
+    shownLayers = timeline.state.layers;
+    toolbar.layers.update(layers());
+    timeline.dirty.fill(1);
     requestRender();
   }
 
-  canvas.onpointerdown = (event) => {
-    if (!online || active || event.button !== 0) return;
-    event.preventDefault();
-    canvas.setPointerCapture(event.pointerId);
-    const pen = currentPen();
-    const stroke = new Stroke((points) => {
-      const op = { id: nextId(), ...pen, points };
-      log.add(op);
-      send(op);
-    });
-    active = {
-      pointerId: event.pointerId,
-      pen,
-      stroke,
-      timer: window.setInterval(() => stroke.flush(), SEND_INTERVAL),
-    };
-    addPoint(stroke, event);
-    requestRender();
+  function submit(op: WithoutId<Op>, id = nextId()): string | undefined {
+    if (!online) return undefined;
+    enqueue({ ...op, id } as Op);
+    return id;
+  }
+
+  /** 確定するまで持ち、切断しても送り直す */
+  function enqueue(op: Op): void {
+    log.add(op);
+    send({ type: 'op', op });
+  }
+
+  function flushLive(): void {
+    clearTimeout(liveTimer);
+    liveTimer = 0;
+    if (!live || live.points.length === 0) return;
+    send(live);
+    live = { type: 'live', id: live.id, points: [] };
+  }
+
+  const board: Board = {
+    get online() {
+      return online;
+    },
+    display: surface.display.data,
+    pixels: (layer) => timeline.pixels(layer),
+    submit,
+    beginStroke(style) {
+      const id = nextId();
+      timeline.begin(id, style);
+      live = { type: 'live', id, style, points: [] };
+      return id;
+    },
+    extendStroke(id, points) {
+      timeline.extend(id, points);
+      live!.points.push(...points);
+      if (live!.points.length >= MAX_LIVE_POINTS * 2) flushLive();
+      else liveTimer ||= window.setTimeout(flushLive, LIVE_INTERVAL);
+    },
+    finishStroke(id, style, points) {
+      flushLive();
+      live = undefined;
+      timeline.finish(id);
+      enqueue({ type: 'stroke', id, ...style, points });
+    },
   };
-  canvas.onpointermove = (event) => {
-    if (event.pointerId !== active?.pointerId) return;
-    // LANのHTTPでは getCoalescedEvents がない
-    const events = event.getCoalescedEvents?.() ?? [];
-    for (const each of events.length > 0 ? events : [event]) addPoint(active.stroke, each);
-    requestRender();
-  };
-  canvas.onpointerup = (event) => {
-    if (event.pointerId !== active?.pointerId) return;
-    addPoint(active.stroke, event);
-    finish();
-  };
-  canvas.onpointercancel = canvas.onlostpointercapture = (event) => {
-    if (event.pointerId === active?.pointerId) finish();
-  };
+
+  const layoutView = createView(container, canvas, {});
+  createTopbar(container, { fill: () => toolbar.startFill() }, element('share'));
+  const toolbar = createToolbar(container, {}, {
+    previewAlpha({ id }, alpha) {
+      if (!online) return;
+      previewed = { layer: id, alpha };
+      updateLayers();
+    },
+    setAlpha({ id }, alpha) {
+      const sent = submit({ type: 'alpha', layer: id, alpha });
+      previewed = sent === undefined ? undefined : { layer: id, alpha, id: sent };
+      updateLayers();
+    },
+    move: (source, target) => submit({ type: 'move', layer: source.id, target: target.id }),
+    merge: (source, target) => submit({ type: 'mergeLayers', layer: source.id, target: target.id }),
+    mergeVisible: ({ id }) => submit({ type: 'mergeVisible', layer: id }),
+    add: () => submit({ type: 'add' }),
+    remove: ({ id }) => submit({ type: 'remove', layer: id }),
+    setProperty: ({ id }, name, mode) => submit({ type: 'property', layer: id, name: name.slice(0, MAX_LAYER_NAME_LENGTH), mode }),
+    drawPreview: ({ id }, target) => drawPreview(timeline.pixels(id), target),
+  });
+  toolbar.layers.update(layers());
+  const placeRightButton = createRightButton(container, {});
+  deliverTaps(container);
+  const finishStroke = setUpPainter(canvas, container, toolbar, board);
+  new ResizeObserver(() => {
+    layoutView();
+    container.querySelectorAll<HTMLElement>('.neo-window').forEach(keepInside);
+    placeRightButton();
+  }).observe(container);
+
+  /** 操作の結果が決まったら、不透明度の仮の表示をやめる */
+  function settlePreview(id: string): void {
+    if (previewed?.id !== id) return;
+    previewed = undefined;
+    updateLayers();
+  }
 
   return {
-    /** 履歴から描き直し、届いていなかった自分の操作を送り直す */
-    restore(history: readonly SequencedOp[]): void {
-      log.reset(history);
-      clear(confirmed);
-      for (const op of history) drawOp(confirmed, op);
-      for (const op of log.pending) send(op);
+    /** `picture` に直近の操作を重ねたサーバーの絵に置き換え、届いていなかった自分の操作を送り直す */
+    restore(picture: Picture, { seq, ops }: Extract<ServerMessage, { type: 'welcome' }>): void {
+      log.reset(seq, ops);
+      previewed = undefined;
+      timeline.load(picture, ops);
+      updateLayers();
+      for (const op of log.pending) {
+        if (op.type === 'stroke') {
+          const { type: _type, id, points, ...style } = op;
+          timeline.begin(id, style);
+          timeline.extend(id, points);
+          timeline.finish(id);
+        }
+        send({ type: 'op', op });
+      }
       online = true;
       canvas.classList.remove('offline');
-      requestRender();
     },
-    confirm(op: SequencedOp): boolean {
-      if (!log.confirm(op)) return false;
-      drawOp(confirmed, op);
-      requestRender();
+    /** 確定した操作を適用する。連番が続いていなければ false を返す */
+    confirm(seq: number, op: Op): boolean {
+      if (!log.confirm(seq, op.id)) return false;
+      timeline.commit(op);
+      settlePreview(op.id);
+      if (timeline.state.layers !== shownLayers) updateLayers();
       return true;
     },
     reject(id: string): void {
-      log.reject(id);
-      requestRender();
+      if (!log.settle(id)) return;
+      timeline.cancel(id);
+      settlePreview(id);
     },
+    /** 他の人が描いている途中の線 */
+    showLive({ id, style, points }: LiveMessage): void {
+      if (style) timeline.begin(id, style);
+      timeline.extend(id, points);
+    },
+    cancelLive: (id: string) => timeline.cancel(id),
     disable(): void {
+      finishStroke();
       online = false;
       canvas.classList.add('offline');
-      finish();
     },
   };
 }
 
-function setUpTools(): () => Pick<DrawOp, 'tool' | 'color' | 'size'> {
-  const form = element<HTMLFormElement>('tools');
-  const color = element<HTMLInputElement>('color');
-  const size = element<HTMLInputElement>('size');
-  const sizeValue = element<HTMLOutputElement>('size-value');
-  const sizes: Record<Tool, number> = { pen: 4, eraser: 24 };
-  const tool = () => new FormData(form).get('tool') as Tool;
+/** サーバーが焼き込んだ絵を展開する */
+export async function unpackPicture(baked: BakedPicture | null): Promise<Picture> {
+  if (!baked) return new Picture();
+  const { state, layers, pixels } = baked;
+  const compressed = Uint8Array.from(atob(pixels), (char) => char.charCodeAt(0));
+  const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('deflate'));
+  const data = await new Response(stream).arrayBuffer();
+  const size = CANVAS_WIDTH * CANVAS_HEIGHT * 4;
+  // 画素を32ビットずつ扱う処理が隣のレイヤーに触れないよう、レイヤーごとに分ける
+  return new Picture(state, layers.map((id, i) => [id, new Uint8ClampedArray(data.slice(i * size, (i + 1) * size))]));
+}
 
-  function showSize(): void {
-    size.value = String(sizes[tool()]);
-    sizeValue.value = size.value;
+/** 白地の上に、レイヤーの各点に近い画素を重ねる */
+function drawPreview(data: Uint8ClampedArray | undefined, target: HTMLCanvasElement): void {
+  const image = new ImageData(target.width, target.height);
+  image.data.fill(255);
+  for (let y = 0; data && y < target.height; y++) {
+    const sy = Math.floor(((y + 0.5) * CANVAS_HEIGHT) / target.height);
+    for (let x = 0; x < target.width; x++) {
+      const sx = Math.floor(((x + 0.5) * CANVAS_WIDTH) / target.width);
+      const from = (sy * CANVAS_WIDTH + sx) * 4;
+      const to = (y * target.width + x) * 4;
+      const alpha = data[from + 3]!;
+      for (let c = 0; c < 3; c++) image.data[to + c] = 255 + Math.trunc(((data[from + c]! - 255) * alpha) / MAX_LAYER_ALPHA);
+    }
   }
-
-  size.max = String(MAX_SIZE);
-  size.oninput = () => {
-    sizes[tool()] = size.valueAsNumber;
-    showSize();
-  };
-  for (const radio of form.querySelectorAll<HTMLInputElement>('[name=tool]')) radio.onchange = showSize;
-  form.onsubmit = (event) => event.preventDefault();
-  element('palette').append(
-    ...PALETTE.map((value) => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.style.backgroundColor = value;
-      button.title = button.ariaLabel = value;
-      button.onclick = () => (color.value = value);
-      return button;
-    }),
-  );
-  showSize();
-
-  return () => ({ tool: tool(), color: color.value, size: sizes[tool()] });
+  target.getContext('2d')!.putImageData(image, 0, 0);
 }

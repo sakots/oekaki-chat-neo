@@ -26,25 +26,13 @@
   </main>
 
   <div id="room" hidden>
-    <header>
-      <form id="tools">
-        <fieldset class="switch">
-          <legend>道具</legend>
-          <label><input type="radio" name="tool" value="pen" checked><span>ペン</span></label>
-          <label><input type="radio" name="tool" value="eraser"><span>消しゴム</span></label>
-        </fieldset>
-        <label>色 <input id="color" type="color" value="#2b2b33"></label>
-        <div id="palette" role="group" aria-label="色見本"></div>
-        <label>太さ <input id="size" type="range" min="1"><output id="size-value" for="size"></output></label>
-      </form>
-      <div class="share">
+    <main class="NEO">
+      <div id="neo-container"><canvas id="neo-canvas" aria-label="お絵かきキャンバス"></canvas></div>
+      <div id="share">
         <label>部屋のURL <input id="room-url" readonly></label>
         <button id="copy-url" type="button">コピー</button>
+        <span id="status" role="status"></span>
       </div>
-      <p id="status" role="status"></p>
-    </header>
-    <main id="stage">
-      <canvas id="canvas" aria-label="お絵かきキャンバス"></canvas>
     </main>
     <aside aria-label="チャット">
       <ol id="chat-log" role="log" tabindex="0" aria-label="会話"></ol>

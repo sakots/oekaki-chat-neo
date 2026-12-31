@@ -1,0 +1,708 @@
+.NEO {
+  --neo-bk: #cfcfff;
+  --neo-text: #505078;
+  --neo-grid: #bbbbff;
+}
+
+#neo-container {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background-color: #ccccff;
+  overflow: hidden;
+  /* PaintBBS NEO と同じ間隔の格子 */
+  background-image:
+    linear-gradient(to right, var(--neo-grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--neo-grid) 1px, transparent 1px);
+  background-size: 16px 16px;
+  /* 掲示板から引き継ぐ書式を決め直す */
+  font: 16px/normal sans-serif;
+  letter-spacing: normal;
+  text-align: left;
+  /* 続けてタップしたときに、ページを拡大させない */
+  touch-action: manipulation;
+}
+
+/* 掲示板の * への box-sizing を打ち消す。後の指定より優先しないよう :where で弱める */
+.NEO :where(:not(button, input, select)) {
+  box-sizing: content-box;
+}
+
+/* 掲示板のテーマは要素名と !important で色を指定するので、それより優先する */
+#neo-container :is(input, select) {
+  padding: 1px 2px;
+  border: 1px solid #767676 !important;
+  background-color: #ffffff !important;
+  color: #000000 !important;
+}
+
+#neo-container button {
+  border: 2px solid !important;
+  border-color: #ffffff #8f8f8f #8f8f8f #ffffff !important;
+  background: transparent !important;
+  color: inherit !important;
+}
+
+#neo-container button:active {
+  border-color: #8f8f8f #ffffff #ffffff #8f8f8f !important;
+}
+
+#neo-view {
+  position: absolute;
+  display: grid;
+  grid-template: "title title" 16px "viewport vertical" auto "horizontal corner" 18px / auto 18px;
+  border: 1px solid;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#neo-viewport {
+  grid-area: viewport;
+  position: relative;
+  overflow: hidden;
+}
+
+#neo-stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+#neo-stage.neo-magnified canvas {
+  image-rendering: pixelated;
+}
+
+.neo-zoom-button {
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  border: 1px solid;
+  font-size: 14px;
+  line-height: 16px;
+  text-align: center;
+  cursor: pointer;
+}
+
+#neo-zoom-in {
+  grid-area: horizontal;
+}
+
+#neo-zoom-out {
+  grid-area: corner;
+}
+
+.neo-scroll-track {
+  position: relative;
+}
+
+#neo-scroll-x-track {
+  grid-area: horizontal;
+  margin-left: 18px;
+}
+
+#neo-scroll-y-track {
+  grid-area: vertical;
+}
+
+#neo-view > .neo-window-title {
+  grid-area: title;
+  height: 16px;
+  line-height: 16px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.neo-scroll-thumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+#neo-canvas {
+  display: block;
+  touch-action: none;
+}
+
+#neo-line-preview {
+  position: absolute;
+  pointer-events: none;
+}
+
+.neo-rectangle-selection {
+  position: absolute;
+  /* 拡大しても画面上で 1 ドットの線にする */
+  box-shadow: inset 0 0 0 var(--neo-dot) #773333;
+  pointer-events: none;
+}
+
+.neo-copy-preview {
+  position: absolute;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.neo-copy-preview canvas {
+  display: block;
+  box-shadow: 0 0 0 var(--neo-dot) #773333;
+}
+
+#neo-text-input {
+  position: absolute;
+  box-sizing: border-box;
+  width: min(168px, 100%);
+  font: 16px Arial, sans-serif;
+}
+
+#neo-topbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  box-sizing: border-box;
+  height: 28px;
+  padding: 2px 4px;
+  display: flex;
+  align-items: center;
+  border-bottom: 2px solid var(--neo-text);
+  background-color: var(--neo-bk);
+  color: var(--neo-text);
+}
+
+#neo-topbar button {
+  height: 22px;
+  margin-right: 2px;
+  padding: 0 4px;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+/* 掲示板のテーマは要素名と !important で指定するので、それより優先する */
+.NEO > #neo-right {
+  position: fixed;
+  z-index: 2147483647;
+  box-sizing: border-box;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 2px solid !important;
+  border-color: #ffffff #8f8f8f #8f8f8f #ffffff !important;
+  background: var(--neo-bk) !important;
+  color: var(--neo-text) !important;
+  font: 18px/1 sans-serif;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.NEO > #neo-right[aria-pressed="true"] {
+  border-color: #8f8f8f #ffffff #ffffff #8f8f8f !important;
+  background: var(--neo-text) !important;
+  color: var(--neo-bk) !important;
+}
+
+#neo-container #neo-topbar button[aria-pressed="true"] {
+  border-color: #8f8f8f #ffffff #ffffff #8f8f8f !important;
+  background: #ffffff !important;
+}
+
+.neo-window {
+  position: absolute;
+  top: 32px;
+  right: 8px;
+  width: 62px;
+  border: 1px solid #000000;
+  background-color: #8888aa;
+  font-size: 11px;
+  line-height: 1;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.neo-window-title {
+  height: 12px;
+  padding: 0 2px;
+  font-size: 10px;
+  line-height: 12px;
+  cursor: move;
+  touch-action: none;
+}
+
+/* 押している間の見た目。これが無いと、Chrome は指の位置を隣のボタンに寄せる */
+#neo-pen-more:active,
+.neo-window-title:active {
+  filter: brightness(0.9);
+}
+
+.neo-tool-button {
+  position: relative;
+  box-sizing: border-box;
+  height: 24px;
+  margin: 1px;
+  padding: 11px 2px 0;
+  border: 1px solid;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+  touch-action: none;
+}
+
+/* 押すと一覧が開く印 */
+.neo-has-list::after {
+  content: "▼";
+  position: absolute;
+  right: 2px;
+  bottom: 1px;
+  font-size: 7px;
+  line-height: 1;
+  pointer-events: none;
+}
+
+/* 名前が長いツールで文字に重ならないよう、空いている左上に置く */
+.neo-has-list:is([id^="neo-tool"], #neo-color)::after {
+  top: 2px;
+  right: auto;
+  bottom: auto;
+  left: 2px;
+}
+
+.neo-mask-color {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  right: 1px;
+  height: 9px;
+  pointer-events: none;
+}
+
+.neo-icon {
+  position: absolute;
+  top: 0;
+  right: 1px;
+  width: 24px;
+  height: 11px;
+  pointer-events: none;
+}
+
+.neo-tool-button.neo-selected {
+  outline: 1px solid #ff0000;
+  outline-offset: -2px;
+}
+
+#neo-palette {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1px;
+  margin: 1px;
+}
+
+.neo-color-tip {
+  height: 17px;
+  border: 1px solid;
+  box-sizing: border-box;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.neo-color-tip.neo-selected {
+  border-color: #ff0000 !important;
+}
+
+.neo-slider {
+  display: flex;
+  height: 12px;
+  margin: 0 1px;
+  border: 1px solid;
+  touch-action: none;
+}
+
+.neo-slider-down,
+.neo-slider-up {
+  width: 4px;
+  cursor: pointer;
+}
+
+.neo-slider-down {
+  border-right: 1px solid;
+}
+
+.neo-slider-up {
+  border-left: 1px solid;
+}
+
+.neo-slider-bar {
+  flex: 1;
+  padding-left: 3px;
+  font-size: 10px;
+  line-height: 13px;
+  cursor: pointer;
+}
+
+.neo-size {
+  display: flex;
+  height: 26px;
+  margin: 1px;
+  border: 1px solid;
+  touch-action: none;
+}
+
+.neo-size-view {
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+  padding: 0 0 1px 3px;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.neo-size-buttons {
+  display: flex;
+  flex-direction: column;
+  width: 8px;
+  border-left: 1px solid;
+}
+
+.neo-size-up,
+.neo-size-down {
+  flex: 1;
+  font-size: 10px;
+  font-weight: bold;
+  line-height: 12px;
+  text-align: center;
+  cursor: pointer;
+}
+
+#neo-stored-pens {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr) 14px;
+  gap: 1px;
+  margin: 1px;
+}
+
+#neo-pen-more {
+  box-sizing: border-box;
+  border: 1px solid;
+  font-size: 7px;
+  line-height: 13px;
+  text-align: center;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.neo-pen-list {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1px;
+  padding: 1px;
+}
+
+.neo-pen-list > .neo-pen-slot {
+  height: 20px;
+  line-height: 18px;
+}
+
+.neo-pen-slot {
+  box-sizing: border-box;
+  height: 15px;
+  border: 1px solid;
+  overflow: hidden;
+  font-size: 9px;
+  line-height: 13px;
+  text-align: center;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.neo-layer {
+  height: 13px;
+  margin: 1px;
+  padding-left: 3px;
+  border: 1px solid;
+  font-size: 10px;
+  line-height: 13px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.neo-layer.neo-hidden {
+  background-image: linear-gradient(
+    to top right,
+    transparent calc(50% - 1px),
+    #ff0000 50%,
+    transparent calc(50% + 1px)
+  );
+}
+
+.neo-window-close {
+  float: right;
+  width: 10px;
+  text-align: center;
+  cursor: pointer;
+}
+
+#neo-layer-window {
+  left: 8px;
+  right: auto;
+  width: 186px;
+  padding-bottom: 2px;
+}
+
+.neo-layer-menu {
+  width: 56px;
+  margin: 3px 2px 0;
+  padding-left: 2px;
+  border: 1px solid #ffffff;
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.neo-menu-item {
+  padding: 3px 8px;
+  background-color: #eeeeee;
+  color: #000000;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.neo-menu-item > input {
+  margin: 0 4px 0 0;
+  vertical-align: middle;
+}
+
+.neo-menu-separator {
+  height: 1px;
+  margin: 2px 0;
+  background-color: #aaaaaa;
+}
+
+/* Java 版と同じく、名前の右・メニューボタンの高さに出す */
+.neo-layer-preview {
+  position: absolute;
+  top: 14px;
+  left: 60px;
+  z-index: 1;
+  border: 1px solid #000000;
+  pointer-events: none;
+}
+
+.neo-menu-item:hover {
+  background-color: #0099ff;
+  color: #ffffff;
+}
+
+#neo-layer-window > .neo-list {
+  right: auto;
+  left: 30px;
+  border: 1px solid #aaaaaa;
+}
+
+/* Java 版と同じく上端のバーのすぐ下から、カラーボタンを含めて描画画面に収める */
+#neo-toolbar {
+  top: 28px;
+}
+
+#neo-color-window {
+  left: 8px;
+  right: auto;
+  width: auto;
+  padding: 2px;
+  z-index: 1;
+}
+
+#neo-color-window > .neo-color-picker {
+  display: block;
+  margin: 2px 2px 0;
+  touch-action: none;
+}
+
+.neo-color-boxes {
+  display: flex;
+  gap: 4px;
+  width: 96px;
+  margin: 3px 2px 2px;
+  padding: 2px;
+  border: 2px solid #8f8f8f;
+}
+
+.neo-color-new {
+  flex: 3;
+  height: 14px;
+}
+
+.neo-color-old {
+  flex: 1;
+  height: 14px;
+}
+
+#neo-layer-property {
+  right: auto;
+  width: auto;
+  z-index: 2;
+}
+
+.neo-dialog-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+}
+
+.neo-dialog-ok {
+  padding: 1px 6px;
+  font: inherit;
+}
+
+.neo-layer-item {
+  display: flex;
+  height: 20px;
+  margin: 2px 2px 0;
+  border: 1px solid;
+  font-size: 11px;
+  line-height: 20px;
+}
+
+.neo-layer-item.neo-selected {
+  border-color: #ee3333 !important;
+}
+
+.neo-layer-name {
+  width: 56px;
+  padding-left: 2px;
+  border-right: 1px solid;
+  border-right-color: inherit;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.neo-layer-alpha {
+  flex: 1;
+  padding-left: 8px;
+  color: #ffffff;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.neo-layer-visible {
+  width: 18px;
+  border-left: 1px solid;
+  border-left-color: inherit;
+  background: radial-gradient(circle, transparent 7px, currentColor 7px, currentColor 8px, transparent 8px);
+  cursor: pointer;
+}
+
+.neo-layer-item.neo-hidden .neo-layer-name,
+.neo-layer-item.neo-hidden .neo-layer-visible {
+  background: linear-gradient(
+    to top right,
+    transparent calc(50% - 0.5px),
+    currentColor 50%,
+    transparent calc(50% + 0.5px)
+  );
+}
+
+.neo-list {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 1;
+}
+
+#neo-container .neo-color-menu {
+  left: auto;
+  right: 0;
+  width: max-content;
+  min-width: 100%;
+  padding: 2px;
+  border: 1px solid var(--neo-text);
+  background-color: var(--neo-bk);
+  color: var(--neo-text);
+}
+
+#neo-container :is(.neo-color-menu, .neo-color-tool-content) button {
+  min-height: 24px;
+  margin: 0;
+  padding: 2px 4px;
+  font: inherit;
+  cursor: pointer;
+}
+
+#neo-container .neo-color-menu button {
+  display: block;
+  width: 100%;
+  text-align: start;
+}
+
+#neo-container .neo-color-menu button:is(:hover, :focus-visible),
+#neo-container .neo-color-tool-content button[aria-pressed="true"] {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
+}
+
+#neo-container .neo-color-tool-window {
+  z-index: 1;
+  top: 32px;
+  left: 8px;
+  right: auto;
+  width: max-content;
+  max-width: calc(100% - 2px);
+  background-color: var(--neo-bk);
+  color: var(--neo-text);
+}
+
+.neo-color-tool-window > .neo-window-title {
+  min-height: 16px;
+  line-height: 16px;
+}
+
+/* 指でつかめる大きさにする。ツールバーは、これより高いと既定の描画画面に収まらない */
+@media (pointer: coarse) {
+  .neo-window > .neo-window-title {
+    height: 20px;
+    line-height: 20px;
+  }
+
+  .neo-window-close {
+    width: 20px;
+  }
+}
+
+.neo-color-tool-content {
+  display: grid;
+  gap: 3px;
+  padding: 4px;
+  max-height: min(270px, 60vh);
+  overflow: auto;
+  font-size: 12px;
+}
+
+#neo-texture-window .neo-color-tool-content {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.neo-texture-option,
+.neo-color-tool-content label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.neo-texture-preview {
+  display: block;
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+
+.neo-list > .neo-tool-button:hover {
+  outline: 1px solid #ff0000;
+  outline-offset: -2px;
+}
