@@ -177,8 +177,20 @@ dialog {
   white-space: nowrap;
 }
 
+#share label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+#share button {
+  flex: none;
+}
+
 #room-url {
   width: 200px;
+  min-width: 0;
 }
 
 #status {
@@ -333,6 +345,24 @@ aside {
   flex: 1;
 }
 
+@media (max-width: 1000px) {
+  #share {
+    position: relative;
+  }
+
+  /* 横に並べる幅がないので、ボタンの下に重ねる */
+  #status:not(:empty) {
+    position: absolute;
+    z-index: 10;
+    top: 100%;
+    right: 4px;
+    padding: 4px 8px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    white-space: normal;
+  }
+}
+
 @media (max-width: 760px) {
   #room {
     grid-template: "neo" minmax(0, 1fr) "chat" 34dvh / minmax(0, 1fr);
@@ -341,5 +371,13 @@ aside {
   aside {
     border-left: 0;
     border-top: 1px solid var(--line);
+  }
+
+  #share {
+    margin-left: 6px;
+  }
+
+  #share label span {
+    display: none;
   }
 }
