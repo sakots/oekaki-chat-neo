@@ -8,7 +8,7 @@ export const MAX_PASSWORD_LENGTH = 100;
 export const MAX_MEMBERS = 30;
 /** 途中の線を1回に送る点の数 */
 export const MAX_LIVE_POINTS = 256;
-/** サーバーと全員が、焼き込まずに持つ操作の数。これより古い操作は取り消せない */
+/** 部屋全体で取り消せる操作の数。サーバーと全員が、少なくともこの数の操作を焼き込まずに持つ */
 export const WINDOW = 400;
 export const HEARTBEAT_INTERVAL = 10_000;
 
@@ -37,7 +37,7 @@ export interface BakedPicture {
   pixels: string;
 }
 
-/** 入室時に渡す直近の操作 */
+/** 入室時に渡す、焼き込んでいない操作 */
 export interface HistoryEntry {
   op: PictureOp;
   /** 取り消されていないか */

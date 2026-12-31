@@ -7,6 +7,8 @@ export class Visitor {
   readonly address: string;
   connections = 0;
   readonly joins = new RateLimit(0.5, 20);
+  /** 描画の計算時間（ミリ秒） */
+  readonly work = new RateLimit(500, 10_000);
   /** 部屋の作成。10分に1つずつ回復する */
   readonly creations = new RateLimit(1 / 600, 5);
 
@@ -15,7 +17,7 @@ export class Visitor {
   }
 
   get isForgettable(): boolean {
-    return this.connections === 0 && this.joins.isFull && this.creations.isFull;
+    return this.connections === 0 && this.joins.isFull && this.work.isFull && this.creations.isFull;
   }
 }
 

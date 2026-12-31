@@ -136,6 +136,7 @@ export class Timeline {
     this.#journalBytes = 0;
     this.#entries = entries.map(({ op, active }) => ({ op, active, footprint: footprintOf(op), journal: undefined }));
     for (const entry of this.#entries) if (entry.active) this.#run(entry);
+    this.#trim();
     this.dirty.fill(1);
     this.#onChange();
   }

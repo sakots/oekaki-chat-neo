@@ -11,7 +11,7 @@ import { CANVAS_HEIGHT, CANVAS_WIDTH, MAX_LAYER_NAME_LENGTH, isUndoable } from '
 import type { LineStyle, Op } from '../shared/op.ts';
 import { Picture } from '../shared/picture.ts';
 import type { LayerInfo } from '../shared/picture.ts';
-import { MAX_LIVE_POINTS } from '../shared/protocol.ts';
+import { MAX_LIVE_POINTS, WINDOW } from '../shared/protocol.ts';
 import type { BakedPicture, ClientMessage, LiveMessage, ServerMessage } from '../shared/protocol.ts';
 import { element } from './dom.ts';
 import { History } from './history.ts';
@@ -201,7 +201,7 @@ export function setUpBoard(send: (message: ClientMessage) => void, nextId: () =>
         const known = new Set([...entries.map(({ op }) => op.id), ...log.pending.map(({ id }) => id)]);
         history.retain((id) => known.has(id));
       } else {
-        for (const { op, active, mine } of entries) if (mine && active && isUndoable(op)) history.push(op.id);
+        for (const { op, active, mine } of entries.slice(-WINDOW)) if (mine && active && isUndoable(op)) history.push(op.id);
         visited = true;
       }
       updateLayers();

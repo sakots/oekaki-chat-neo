@@ -5,6 +5,9 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { HEARTBEAT_INTERVAL, MAX_MEMBERS, isRoomId, parseClientMessage } from '../shared/protocol.ts';
 import type { Op } from '../shared/op.ts';
 import type { ClientMessage, LiveMessage, ServerMessage } from '../shared/protocol.ts';
+import { createBaker } from './baker.ts';
+import type { Bake } from './baker.ts';
+import { costOf } from './cost.ts';
 import { RateLimit } from './rate-limit.ts';
 import { Room } from './room.ts';
 import type { Send } from './room.ts';
@@ -70,12 +73,13 @@ export function createServer(clientDir: URL, change: Partial<Options> = {}): htt
     },
   });
   const rooms = new Map<string, Room>();
+  const baker = createBaker();
   const responding = new WeakSet<WebSocket>();
 
   sockets.on('connection', (socket, request) => {
     responding.add(socket);
     socket.on('pong', () => responding.add(socket));
-    acceptConnection(rooms, socket, entered.get(request)!, options);
+    acceptConnection(rooms, socket, entered.get(request)!, options, baker.bake);
   });
 
   const heartbeat = setInterval(() => {
@@ -90,11 +94,16 @@ export function createServer(clientDir: URL, change: Partial<Options> = {}): htt
       send(socket, { type: 'heartbeat' });
     }
   }, HEARTBEAT_INTERVAL);
-  server.on('close', () => clearInterval(heartbeat));
+  server.on('close', () => {
+    clearInterval(heartbeat);
+    baker.close();
+  });
   return server;
 }
 
-function acceptConnection(rooms: Map<string, Room>, socket: WebSocket, visitor: Visitor, options: Options): void {
+function acceptConnection(
+  rooms: Map<string, Room>, socket: WebSocket, visitor: Visitor, options: Options, bake: Bake,
+): void {
   const joinTimer = setTimeout(() => socket.terminate(), options.joinTimeout);
   const opLimit = new RateLimit(10, 120);
   const liveLimit = new RateLimit(60, 600);
@@ -124,7 +133,7 @@ function acceptConnection(rooms: Map<string, Room>, socket: WebSocket, visitor: 
       }
       if (rooms.size >= MAX_ROOMS) return refuse('サーバーの部屋の数が上限に達しています。');
       if (!visitor.creations.take()) return refuse('続けて部屋を作りすぎています。しばらく待ってから作ってください。');
-      room = new Room();
+      room = new Room(bake);
       rooms.set(id, room);
     }
     if (room.memberCount >= MAX_MEMBERS) return refuse('この部屋は満員です。');
@@ -132,7 +141,7 @@ function acceptConnection(rooms: Map<string, Room>, socket: WebSocket, visitor: 
   };
 
   const submit = ({ room, author }: { room: Room; author: number }, op: Op) => {
-    const reason = opLimit.take() ? room.submit(op, author) : '続けて操作しすぎているため、一部の操作を取り消しました。';
+    const reason = opLimit.take() && visitor.work.take(costOf(op)) ? room.submit(op, author) : '続けて操作しすぎているため、一部の操作を取り消しました。';
     if (reason !== undefined) {
       send(socket, { type: 'rejected', id: op.id, reason });
       if (liveId === op.id) cancelLive(room);

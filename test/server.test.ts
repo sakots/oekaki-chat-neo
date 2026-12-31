@@ -3,9 +3,10 @@ import { once } from 'node:events';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, before, test } from 'node:test';
-import { inflateSync } from 'node:zlib';
 import { WebSocket } from 'ws';
-import { Room } from '../src/server/room.ts';
+import { bake, unpack } from '../src/server/bake.ts';
+import type { Bake } from '../src/server/baker.ts';
+import { BATCH, MAX_WAITING, Room } from '../src/server/room.ts';
 import { createServer } from '../src/server/server.ts';
 import type { Options } from '../src/server/server.ts';
 import type { Op, PictureOp, StrokeOp } from '../src/shared/op.ts';
@@ -32,6 +33,8 @@ after(() => {
   for (const client of Client.all) client.socket.terminate();
   for (const server of servers) server.close();
 });
+
+const bakeNow: Bake = async (baked, ops) => bake(baked, ops);
 
 const style = { layer: '0', tool: 0, draw: 0, color: '#000000', alpha: 255, size: 4, mask: null, texture: 0 };
 const op = (id: string, change: Partial<StrokeOp> = {}): StrokeOp => ({
@@ -156,7 +159,7 @@ test('続けて送りすぎた発言は断る', async () => {
 });
 
 test('会話の履歴は直近200件を保持する', () => {
-  const room = new Room();
+  const room = new Room(bakeNow);
   for (let i = 0; i < 201; i++) room.chat({ id: `${i}`, name: 'n', text: 't', at: 0 });
   let welcome = '';
   room.join('s', (data) => (welcome = data));
@@ -250,7 +253,7 @@ test('1つの接続元が続けて作れる部屋の数を制限し、ある部�
 test('絵のある部屋は、誰もいないまま期限が過ぎたら破棄する', (t) => {
   let now = 1000;
   t.mock.method(performance, 'now', () => now);
-  const room = new Room();
+  const room = new Room(bakeNow);
   const member = () => {};
   room.join('s', member);
   room.submit(op('1'), 0);
@@ -292,23 +295,23 @@ test('確定した線は、切断しても取り消さない', async () => {
   assert.equal(b.of('cancel').length, 0);
 });
 
-test('古い操作を焼き込んだ後に入室しても、最初から描いた絵と一致する', () => {
-  const room = new Room();
+test('古い操作を焼き込んだ後に入室しても、最初から描いた絵と一致する', async () => {
+  const room = new Room(bakeNow);
   const expected = new Picture();
   const random = createRandom(3);
   const ops: PictureOp[] = [{ type: 'add', id: 'extra' }, { type: 'remove', id: 'r', layer: '1' }];
-  for (let i = 0; i < WINDOW + 60; i++) ops.push(randomOp(random, `b-${i}`, ['0', 'extra']));
+  for (let i = 0; i < WINDOW + BATCH + 60; i++) ops.push(randomOp(random, `b-${i}`, ['0', 'extra']));
   for (const op of ops) {
     room.submit(op, 1);
     expected.apply(op);
   }
+  await new Promise(setImmediate);
   let welcome = '';
   room.join('s', (data) => (welcome = data));
   const { seq, baked, entries: recent } = JSON.parse(welcome) as Extract<ServerMessage, { type: 'welcome' }>;
-  assert.deepEqual([seq, recent.length], [ops.length, WINDOW]);
-  const data = new Uint8ClampedArray(inflateSync(Buffer.from(baked!.pixels, 'base64')));
-  const size = data.length / baked!.layers.length;
-  const picture = new Picture(baked!.state, baked!.layers.map((id, i) => [id, data.slice(i * size, (i + 1) * size)]));
+  assert.equal(seq, ops.length);
+  assert.ok(recent.length < ops.length);
+  const picture = unpack(baked!);
   for (const { op } of recent) picture.apply(op);
   assert.deepEqual(picture.state, expected.state);
   for (const { id } of expected.state.layers) {
@@ -336,7 +339,7 @@ test('自分の操作だけを取り消せて、後から入室した人にも�
 });
 
 test('取り消せない指定を断る', () => {
-  const room = new Room();
+  const room = new Room(bakeNow);
   room.submit(op('1'), 1);
   room.submit({ type: 'add', id: '2' }, 1);
   assert.ok(room.submit({ type: 'redo', id: '3', target: '1' }, 1));
@@ -347,19 +350,48 @@ test('取り消せない指定を断る', () => {
   assert.equal(room.submit({ type: 'redo', id: '8', target: '1' }, 1), undefined);
 });
 
-test('取り消したまま古くなった操作は、焼き込んだ絵に入れない', () => {
-  const room = new Room();
+test('取り消したまま古くなった操作は、焼き込んだ絵に入れない', async () => {
+  const room = new Room(bakeNow);
   room.submit(op('undone'), 1);
   room.submit({ type: 'undo', id: 'u', target: 'undone' }, 1);
-  for (let i = 0; i < WINDOW; i++) room.submit({ type: 'alpha', id: `${i}`, layer: '0', alpha: i % 256 }, 1);
+  for (let i = 0; i < WINDOW + BATCH; i++) room.submit({ type: 'alpha', id: `${i}`, layer: '0', alpha: i % 256 }, 1);
+  await new Promise(setImmediate);
   let welcome = '';
   room.join('s', (data) => (welcome = data));
-  assert.equal(JSON.parse(welcome).baked, null);
+  const { baked, entries } = JSON.parse(welcome);
+  assert.deepEqual(baked.layers, []);
+  assert.ok(entries.every(({ op }: { op: Op }) => op.id !== 'undone'));
   assert.ok(room.submit({ type: 'redo', id: 'r', target: 'undone' }, 1));
 });
 
+test('焼き込みを待つ間も入室でき、追いつかなければ操作を断り、終われば受け付ける', async () => {
+  let finish = () => {};
+  const room = new Room((baked, ops) => new Promise((resolve) => (finish = () => resolve(bake(baked, ops)))));
+  const draw = (i: number) => room.submit({ type: 'alpha', id: `${i}`, layer: '0', alpha: i % 256 }, 1);
+  for (let i = 0; i < WINDOW + MAX_WAITING; i++) assert.equal(draw(i), undefined);
+  assert.ok(draw(-1));
+  // 焼き込みを待っているだけの操作も、取り消せない
+  assert.ok(room.submit({ type: 'undo', id: 'u', target: '0' }, 1));
+  let welcome = '';
+  room.join('s', (data) => (welcome = data));
+  assert.equal(JSON.parse(welcome).entries.length, WINDOW + MAX_WAITING);
+  finish();
+  await new Promise(setImmediate);
+  assert.equal(draw(-2), undefined);
+});
+
+test('1人の重い操作は断るが、別の接続元の操作は受け付ける', async () => {
+  const [a, b] = await Promise.all([join('heavy'), join('heavy')]);
+  const points = Array.from({ length: 16 }, (_, i) => (i % 2 === 0 ? (i % 4) * 600 : 400));
+  for (let i = 0; i < 40; i++) a.draw(`h-${i}`, { tool: 1, size: 17, points });
+  await a.until(() => a.ops().length + a.of('rejected').length === 40);
+  assert.ok(a.of('rejected').length > 0);
+  b.draw('b-1');
+  await b.until(() => b.ops().some(({ id }) => id === 'b-1'));
+});
+
 test('レイヤーの枚数を1〜10枚に保つ', () => {
-  const room = new Room();
+  const room = new Room(bakeNow);
   for (let i = 0; i < 8; i++) assert.equal(room.submit({ type: 'add', id: `l${i}` }, 1), undefined);
   assert.ok(room.submit({ type: 'add', id: 'over' }, 1));
   for (const layer of ['0', '1', 'l0', 'l1', 'l2', 'l3', 'l4', 'l5', 'l6']) {
