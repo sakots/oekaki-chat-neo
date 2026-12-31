@@ -113,7 +113,7 @@ export function createStoredPens<Pen>(
   more.addEventListener("pointerdown", (down) => {
     if (down.button !== 0) return;
     down.preventDefault();
-    const toolbar = row.parentElement!;
+    const toolbar = row.closest<HTMLElement>(".neo-window")!;
     list.style.bottom = `${toolbar.clientHeight - row.offsetTop}px`;
     toolbar.append(list);
     listening = new AbortController();

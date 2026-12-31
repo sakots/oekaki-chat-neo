@@ -179,7 +179,7 @@ export function setUpBoard(send: (message: ClientMessage) => void, nextId: () =>
   deliverTaps(container);
   const finishStroke = setUpPainter(canvas, container, toolbar, board);
   new ResizeObserver(() => {
-    layoutView();
+    layoutView(toolbar.layout());
     container.querySelectorAll<HTMLElement>('.neo-window').forEach(keepInside);
     placeRightButton();
   }).observe(container);

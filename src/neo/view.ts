@@ -14,17 +14,15 @@ const TITLE = 16;
 const FRAME = 1;
 /** 上端のバーの高さ */
 export const TOPBAR = 28;
-/** 右端に置くツールバーのための幅 */
-const TOOLBAR = 72;
 /** 描画画面が小さくても残す、見える範囲の幅と高さ */
 const MIN_VISIBLE = 50;
 
 /**
  * キャンバスを枠に入れ、枠を動かすタイトルと、拡大・縮小のボタン、スクロールバーを付ける。
  * キャンバスと、その隣に置く重ね表示をまとめて CSS で拡大するので、中ではキャンバスの座標のまま置ける。
- * 描画画面の大きさが変わったときに、枠を置き直す関数を返す。
+ * 描画画面の大きさが変わったときに、枠を置き直す関数を返す。右端に置くツールバーのために空ける幅を渡す。
  */
-export function createView(container: HTMLElement, canvas: HTMLCanvasElement, config: Record<string, string>): () => void {
+export function createView(container: HTMLElement, canvas: HTMLCanvasElement, config: Record<string, string>): (toolbarWidth: number) => void {
   const frameColor = config["window_color_frame"] ?? "#000000";
   const backColor = config["window_color_bk"] ?? "#cfcfff";
   const textColor = config["window_color_text"] ?? "#505078";
@@ -64,6 +62,7 @@ export function createView(container: HTMLElement, canvas: HTMLCanvasElement, co
   let movedY = 0;
   // 動かして、右端のツールバーのための場所に入れたか
   let underToolbar = false;
+  let toolbarWidth = 0;
   // ツールバーに重ならずに見せられる幅
   let maxWidth = 0;
 
@@ -138,7 +137,7 @@ export function createView(container: HTMLElement, canvas: HTMLCanvasElement, co
   const render = () => {
     const areaWidth = container.clientWidth;
     const areaHeight = container.clientHeight;
-    maxWidth = Math.max(MIN_VISIBLE, areaWidth - TOOLBAR - BAR - FRAME * 2);
+    maxWidth = Math.max(MIN_VISIBLE, areaWidth - toolbarWidth - BAR - FRAME * 2);
     const maxHeight = Math.max(MIN_VISIBLE, areaHeight - TOPBAR - TITLE - BAR - FRAME * 2);
     updateScales(maxHeight);
     const scale = scales[level]!;
@@ -193,5 +192,8 @@ export function createView(container: HTMLElement, canvas: HTMLCanvasElement, co
     y = anchorY - (pinch.y - top) / scales[level]!;
     render();
   });
-  return render;
+  return (next) => {
+    toolbarWidth = next;
+    render();
+  };
 }

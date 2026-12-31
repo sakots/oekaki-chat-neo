@@ -509,6 +509,18 @@
   top: 28px;
 }
 
+/* 描画画面の高さに収まらないとき */
+#neo-toolbar.neo-wide {
+  display: grid;
+  grid-template-columns: 62px 62px;
+  align-items: start;
+  width: 124px;
+}
+
+#neo-toolbar.neo-wide > .neo-window-title {
+  grid-column: 1 / -1;
+}
+
 #neo-color-window {
   left: 8px;
   right: auto;

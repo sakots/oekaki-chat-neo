@@ -14,7 +14,11 @@ import { MAX_MOVE } from "./tap.ts";
 import type { FontStyle } from "./text.ts";
 import { createTextureWindow } from "./texture-window.ts";
 import { baseTool, ERASER, FILL, maxSizeFor, TOOL_GROUPS, type Tool } from "./tools.ts";
+import { TOPBAR } from "./view.ts";
 import { createWindow } from "./window.ts";
+
+/** ツールバーの右に空ける幅。`neo.css` の `.neo-window` の `right` と同じ */
+const MARGIN = 8;
 
 /** ボタンの中身をラベルと画像（あれば）にする */
 const setContent = (button: HTMLElement, label: string, icon: string | undefined) => {
@@ -38,6 +42,8 @@ export interface Toolbar {
   palette: Pick<Palette, "colors" | "setColors">;
   layers: Layers;
   onToolChange?: () => void;
+  /** 描画画面の高さに収まらなければ2列に並べ、ツールバーのために空ける幅を返す */
+  layout(): number;
   /** 上端の「塗潰し」で、ツールを切り替えるか描画方法を選ぶまで塗りつぶす状態にする */
   startFill(): void;
   /** 上端の「塗潰し」で塗りつぶす状態か */
@@ -146,17 +152,18 @@ export function createToolbar(container: HTMLElement, config: Record<string, str
     currentTool().size = value;
   });
   const layers = createLayers(config, container, layerActions);
-  toolbar.append(
-    ...toolButtons,
-    colorButton,
-    drawButton,
-    maskButton,
+  const createColumn = (...children: HTMLElement[]) => {
+    const column = document.createElement("div");
+    column.append(...children);
+    return column;
+  };
+  toolbar.append(createColumn(...toolButtons, colorButton, drawButton, maskButton), createColumn(
     palette.element,
     ...colorSliders.map((slider) => slider.element),
     alphaSlider.element,
     size.element,
     layers.row,
-  );
+  ));
 
   const render = () => {
     toolButtons.forEach((button, group) => {
@@ -189,6 +196,11 @@ export function createToolbar(container: HTMLElement, config: Record<string, str
     },
     palette,
     layers,
+    layout() {
+      toolbar.classList.remove("neo-wide");
+      toolbar.classList.toggle("neo-wide", TOPBAR + toolbar.offsetHeight > container.clientHeight);
+      return toolbar.offsetWidth + MARGIN;
+    },
     startFill() {
       filling = true;
       render();
@@ -255,13 +267,24 @@ export function createToolbar(container: HTMLElement, config: Record<string, str
   ) => {
     const list = document.createElement("div");
     list.className = "neo-list";
-    list.style.top = `${button.offsetTop + button.offsetHeight}px`;
+    const { offsetLeft, offsetWidth } = button.parentElement!;
+    const top = button.offsetTop + button.offsetHeight;
+    list.style.top = `${top}px`;
+    list.style.left = `${offsetLeft}px`;
+    list.style.width = `${offsetWidth}px`;
     labels.forEach((label, index) => {
       const item = createButton(color);
       setContent(item, label, icons[index]);
       list.append(item);
     });
     toolbar.append(list);
+    // 下にはみ出すなら上へずらす。押したボタンを隠すと、離したときに項目を選んでしまうので、隣に開く
+    const hidden = list.getBoundingClientRect().bottom - container.getBoundingClientRect().bottom;
+    if (hidden > 0) {
+      const side = toolbar.offsetLeft + offsetLeft >= offsetWidth ? -offsetWidth : offsetWidth;
+      list.style.top = `${top - hidden}px`;
+      list.style.left = `${offsetLeft + side}px`;
+    }
     const listening = new AbortController();
     const close = () => {
       listening.abort();

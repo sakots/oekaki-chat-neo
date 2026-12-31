@@ -363,7 +363,8 @@ aside {
   }
 }
 
-@media (max-width: 760px) {
+/* 横向きのスマートフォンでは、縦に並べると絵の高さが足りない */
+@media (max-width: 760px) and (orientation: portrait), (max-width: 760px) and (min-height: 501px) {
   #room {
     grid-template: "neo" minmax(0, 1fr) "chat" 34dvh / minmax(0, 1fr);
   }
@@ -372,7 +373,9 @@ aside {
     border-left: 0;
     border-top: 1px solid var(--line);
   }
+}
 
+@media (max-width: 760px) {
   #share {
     margin-left: 6px;
   }
