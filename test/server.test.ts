@@ -1,102 +1,18 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import type { Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { after, before, test } from 'node:test';
-import { WebSocket } from 'ws';
+import { test } from 'node:test';
 import { bake, unpack } from '../src/server/bake.ts';
 import type { Bake } from '../src/server/baker.ts';
 import { BATCH, MAX_WAITING, Room } from '../src/server/room.ts';
-import { createServer } from '../src/server/server.ts';
-import type { Options } from '../src/server/server.ts';
-import type { Op, PictureOp, StrokeOp } from '../src/shared/op.ts';
+import type { Op, PictureOp } from '../src/shared/op.ts';
 import { Picture } from '../src/shared/picture.ts';
 import { MAX_MEMBERS, WINDOW } from '../src/shared/protocol.ts';
-import type { ChatMessage, ServerMessage } from '../src/shared/protocol.ts';
+import type { ServerMessage } from '../src/shared/protocol.ts';
+import { Client, join, listen, op, port, style } from './client.ts';
 import { createRandom, randomOp } from './random-ops.ts';
 
-const servers: Server[] = [];
-let port = 0;
-
-async function listen(options: Partial<Options>): Promise<number> {
-  const server = createServer(new URL('../src/client/', import.meta.url), { addressHeader: 'x-test-address', ...options });
-  servers.push(server);
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  return (server.address() as AddressInfo).port;
-}
-
-before(async () => {
-  port = await listen({});
-});
-after(() => {
-  for (const client of Client.all) client.socket.terminate();
-  for (const server of servers) server.close();
-});
-
+const guest = { session: 's', name: 'n', address: 'a', admin: false };
 const bakeNow: Bake = async (baked, ops) => bake(baked, ops);
-
-const style = { layer: '0', tool: 0, draw: 0, color: '#000000', alpha: 255, size: 4, mask: null, texture: 0 };
-const op = (id: string, change: Partial<StrokeOp> = {}): StrokeOp => ({
-  type: 'stroke', id, ...style, points: [0, 0, 10, 10], ...change,
-});
-
-class Client {
-  static readonly all: Client[] = [];
-  readonly received: ServerMessage[] = [];
-  readonly socket: WebSocket;
-
-  /** 標準では、接続ごとに別の接続元とする */
-  constructor(headers = {}, to = port) {
-    this.socket = new WebSocket(`ws://127.0.0.1:${to}/ws`, { headers: { 'x-test-address': `client-${Client.all.length}`, ...headers } });
-    this.socket.on('message', (data) => this.received.push(JSON.parse(String(data))));
-    this.socket.on('error', () => {});
-    Client.all.push(this);
-  }
-
-  send(message: unknown) {
-    this.socket.send(typeof message === 'string' ? message : JSON.stringify(message));
-  }
-
-  draw(id: string, change?: Partial<StrokeOp>) {
-    this.send({ type: 'op', op: op(id, change) });
-  }
-
-  async until(done: () => boolean) {
-    while (!done()) {
-      if (this.socket.readyState === WebSocket.CLOSED) throw new Error('接続が閉じた');
-      await once(this.socket, 'message', { signal: AbortSignal.timeout(5000) });
-    }
-  }
-
-  of<T extends ServerMessage['type']>(type: T) {
-    return this.received.filter((message): message is Extract<ServerMessage, { type: T }> => message.type === type);
-  }
-
-  /** 履歴と、その後に届いた操作をつないだもの */
-  ops(): Op[] {
-    return [...this.of('welcome').flatMap(({ entries }) => entries.map(({ op }) => op)), ...this.of('op').map(({ op }) => op)];
-  }
-
-  chats(): ChatMessage[] {
-    return [...this.of('welcome').flatMap(({ chats }) => chats), ...this.of('chat').map(({ chat }) => chat)];
-  }
-
-  async leave() {
-    this.socket.close();
-    await once(this.socket, 'close');
-  }
-}
-
-let sessions = 0;
-
-async function join(room: string, name = '名前', session = `session-${sessions++}`, { headers = {}, to = port, password = '' } = {}) {
-  const client = new Client(headers, to);
-  await once(client.socket, 'open');
-  client.send({ type: 'join', room, name, session, password });
-  await client.until(() => client.received.length > 0);
-  return client;
-}
 
 test('同時に描いても、途中で入室しても、全員に同じ順序で届く', async () => {
   const [a, b] = await Promise.all([join('order'), join('order')]);
@@ -160,9 +76,10 @@ test('続けて送りすぎた発言は断る', async () => {
 
 test('会話の履歴は直近200件を保持する', () => {
   const room = new Room(bakeNow);
-  for (let i = 0; i < 201; i++) room.chat({ id: `${i}`, name: 'n', text: 't', at: 0 });
+  room.join(guest, () => {});
+  for (let i = 0; i < 201; i++) room.chat(`${i}`, 't', 0);
   let welcome = '';
-  room.join('s', (data) => (welcome = data));
+  room.join(guest, (data) => (welcome = data));
   const { chats } = JSON.parse(welcome);
   assert.deepEqual([chats.length, chats[0].id, chats[199].id], [200, '1', '200']);
 });
@@ -256,7 +173,7 @@ test('絵のある部屋は、誰もいないまま期限が過ぎたら破棄�
   t.mock.method(performance, 'now', () => now);
   const room = new Room(bakeNow);
   const member = () => {};
-  room.join('s', member);
+  room.join(guest, member);
   room.submit(op('1'), 0);
   now += 5000;
   assert.equal(room.isDisposable(100, 0), false);
@@ -308,7 +225,7 @@ test('古い操作を焼き込んだ後に入室しても、最初から描い�
   }
   await new Promise(setImmediate);
   let welcome = '';
-  room.join('s', (data) => (welcome = data));
+  room.join(guest, (data) => (welcome = data));
   const { seq, baked, entries: recent } = JSON.parse(welcome) as Extract<ServerMessage, { type: 'welcome' }>;
   assert.equal(seq, ops.length);
   assert.ok(recent.length < ops.length);
@@ -358,7 +275,7 @@ test('取り消したまま古くなった操作は、焼き込んだ絵に入�
   for (let i = 0; i < WINDOW + BATCH; i++) room.submit({ type: 'alpha', id: `${i}`, layer: '0', alpha: i % 256 }, 1);
   await new Promise(setImmediate);
   let welcome = '';
-  room.join('s', (data) => (welcome = data));
+  room.join(guest, (data) => (welcome = data));
   const { baked, entries } = JSON.parse(welcome);
   assert.deepEqual(baked.layers, []);
   assert.ok(entries.every(({ op }: { op: Op }) => op.id !== 'undone'));
@@ -374,7 +291,7 @@ test('焼き込みを待つ間も入室でき、追いつかなければ操作�
   // 焼き込みを待っているだけの操作も、取り消せない
   assert.ok(room.submit({ type: 'undo', id: 'u', target: '0' }, 1));
   let welcome = '';
-  room.join('s', (data) => (welcome = data));
+  room.join(guest, (data) => (welcome = data));
   assert.equal(JSON.parse(welcome).entries.length, WINDOW + MAX_WAITING);
   finish();
   await new Promise(setImmediate);

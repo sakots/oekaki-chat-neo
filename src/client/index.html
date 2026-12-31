@@ -39,6 +39,11 @@
       </div>
     </main>
     <aside aria-label="チャット">
+      <details id="people" hidden>
+        <summary>参加者の管理</summary>
+        <ul id="people-list"></ul>
+        <p id="people-empty">他の参加者はいません。</p>
+      </details>
       <ol id="chat-log" role="log" tabindex="0" aria-label="会話"></ol>
       <form id="chat-form">
         <input id="chat-text" aria-label="発言" placeholder="発言する" autocomplete="off">

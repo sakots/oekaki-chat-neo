@@ -2,6 +2,9 @@ import type { IncomingMessage } from 'node:http';
 import { isIPv6 } from 'node:net';
 import { RateLimit } from './rate-limit.ts';
 
+/** 追い出した人のIPからの入室を断る時間（ミリ秒） */
+const BAN_DURATION = 24 * 60 * 60 * 1000;
+
 /** 1つの接続元。接続を切ってつなぎ直しても、制限を引き継ぐ */
 export class Visitor {
   readonly address: string;
@@ -26,6 +29,8 @@ export class Visitors {
   readonly #visitors = new Map<string, Visitor>();
   readonly #maxConnections: number;
   readonly #maxPerAddress: number;
+  /** 入室を断るIPと、終わる時刻（UNIX時間、ミリ秒） */
+  readonly #bans = new Map<string, number>();
   #connections = 0;
 
   constructor(maxConnections: number, maxPerAddress: number) {
@@ -48,9 +53,18 @@ export class Visitors {
     visitor.connections--;
   }
 
+  ban(address: string): void {
+    this.#bans.set(address, Date.now() + BAN_DURATION);
+  }
+
+  isBanned(address: string): boolean {
+    return (this.#bans.get(address) ?? 0) > Date.now();
+  }
+
   /** 覚えておく必要がなくなった接続元を忘れる */
   sweep(): void {
     for (const [address, visitor] of this.#visitors) if (visitor.isForgettable) this.#visitors.delete(address);
+    for (const address of this.#bans.keys()) if (!this.isBanned(address)) this.#bans.delete(address);
   }
 }
 

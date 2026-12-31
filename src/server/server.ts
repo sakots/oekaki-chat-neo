@@ -57,6 +57,27 @@ const HEADERS = {
   'X-Content-Type-Options': 'nosniff',
 };
 
+/** 入室している接続 */
+interface Member {
+  room: Room;
+  author: number;
+  address: string;
+  admin: boolean;
+  /** 理由を伝えて、部屋から出す */
+  expel: (reason: string) => void;
+}
+
+/** すべての接続で共有するもの */
+interface Shared {
+  options: Options;
+  visitors: Visitors;
+  rooms: Map<string, Room>;
+  members: Set<Member>;
+  bake: Bake;
+  /** 送信待ちが多すぎるか */
+  isBusy: () => boolean;
+}
+
 export function createServer(clientDir: URL, change: Partial<Options> = {}): http.Server {
   const options = { ...DEFAULTS, ...change };
   const visitors = new Visitors(options.maxConnections, options.maxConnectionsPerAddress);
@@ -81,12 +102,13 @@ export function createServer(clientDir: URL, change: Partial<Options> = {}): htt
   const rooms = new Map<string, Room>();
   const baker = createBaker();
   const isBusy = () => [...sockets.clients].reduce((sum, { bufferedAmount }) => sum + bufferedAmount, 0) > MAX_TOTAL_BUFFERED;
+  const shared: Shared = { options, visitors, rooms, members: new Set(), bake: baker.bake, isBusy };
   const responding = new WeakSet<WebSocket>();
 
   sockets.on('connection', (socket, request) => {
     responding.add(socket);
     socket.on('pong', () => responding.add(socket));
-    acceptConnection(rooms, socket, entered.get(request)!, options, baker.bake, isBusy);
+    acceptConnection(shared, socket, entered.get(request)!);
   });
 
   const heartbeat = setInterval(() => {
@@ -108,14 +130,14 @@ export function createServer(clientDir: URL, change: Partial<Options> = {}): htt
   return server;
 }
 
-function acceptConnection(
-  rooms: Map<string, Room>, socket: WebSocket, visitor: Visitor, options: Options, bake: Bake, isBusy: () => boolean,
-): void {
+function acceptConnection(shared: Shared, socket: WebSocket, visitor: Visitor): void {
+  const { options, visitors, rooms, members, bake, isBusy } = shared;
+  const { address } = visitor;
   const joinTimer = setTimeout(() => socket.terminate(), options.joinTimeout);
   const opLimit = new RateLimit(10, 120);
   const liveLimit = new RateLimit(60, 600);
   const chatLimit = new RateLimit(1, 10);
-  let joined: { id: string; name: string; room: Room; author: number } | undefined;
+  let joined: Member | undefined;
   /** 中継している途中の線 */
   let liveId: string | undefined;
 
@@ -149,6 +171,7 @@ function acceptConnection(
     if (!visitor.joins.take()) return refuse('続けて入室しすぎています。少し待ってから入室してください。');
     const isAdmin = options.adminPassword !== undefined && isSameText(password, options.adminPassword);
     if (options.adminPassword !== undefined && password !== '' && !isAdmin) return refuse('合言葉が違います。', true);
+    if (visitors.isBanned(address) && !isAdmin) return refuse('運営者の判断により、入室できません。');
     if (isBusy()) return refuse('サーバーが混み合っています。少し待ってから入室してください。');
     let room = rooms.get(id);
     if (!room) {
@@ -162,7 +185,9 @@ function acceptConnection(
       rooms.set(id, room);
     }
     if (room.memberCount >= MAX_MEMBERS && !isAdmin) return refuse('この部屋は満員です。');
-    joined = { id, name, room, author: room.join(session, deliver, welcome) };
+    const author = room.join({ session, name, address, admin: isAdmin }, deliver, welcome);
+    joined = { room, author, address, admin: isAdmin, expel };
+    members.add(joined);
   };
 
   const submit = ({ room, author }: { room: Room; author: number }, op: Op) => {
@@ -192,8 +217,42 @@ function acceptConnection(
     liveId = undefined;
   };
 
-  const chat = ({ name, room }: { name: string; room: Room }, { id, text }: { id: string; text: string }) => {
-    if (chatLimit.take()) room.chat({ id, name, text, at: Date.now() });
+  const leave = () => {
+    if (!joined) return;
+    const { room } = joined;
+    members.delete(joined);
+    joined = undefined;
+    room.leave(deliver);
+    cancelLive(room);
+    for (const [id, other] of rooms) {
+      if (other === room && room.isDisposable(options.roomLifetime, unusedLifetime(options))) rooms.delete(id);
+    }
+  };
+
+  const expel = (reason: string) => {
+    refuse(reason);
+    leave();
+  };
+
+  const ban = (room: Room, by: number, erase: boolean) => {
+    const person = room.person(by);
+    if (!person || person.admin) return send(socket, { type: 'notice', text: 'この人は追い出せません。' });
+    // 運営者自身が入れなくならないように、同じIPの人は、その接続だけを切る
+    const isNear = person.address === address;
+    if (!isNear) visitors.ban(person.address);
+    for (const member of [...members]) {
+      const isTarget = isNear ? member.room === room && member.author === by : member.address === person.address;
+      if (isTarget && !member.admin) member.expel('運営者の判断により、退室になりました。');
+    }
+    if (erase) room.erase(by);
+    const text = isNear
+      ? `${person.name} さんを退室させました。同じIPなので、入室は禁止していません。`
+      : `${person.name} さんを追い出しました。`;
+    send(socket, { type: 'notice', text });
+  };
+
+  const chat = ({ room, author }: Member, { id, text }: { id: string; text: string }) => {
+    if (chatLimit.take()) room.chat(id, text, author);
     else send(socket, { type: 'rejected', id, reason: '続けて発言しすぎています。少し待ってから送ってください。' });
   };
 
@@ -205,16 +264,16 @@ function acceptConnection(
     else if (message?.type === 'op' && joined) submit(joined, message.op);
     else if (message?.type === 'live' && joined) relayLive(joined.room, message);
     else if (message?.type === 'chat' && joined) chat(joined, message);
+    else if (message?.type === 'people' && joined?.admin) send(socket, { type: 'people', people: joined.room.people() });
+    else if (message?.type === 'ban' && joined?.admin) ban(joined.room, message.by, message.erase);
+    else if (message?.type === 'removeChat' && joined?.admin) joined.room.removeChats(({ id }) => id === message.id);
     else refuse('通信の内容が正しくありません。ページを再読み込みしてください。');
   });
   // 大きすぎる受信などの後始末は close で行う。未処理の error でサーバーを止めない
   socket.on('error', () => {});
   socket.on('close', () => {
     clearTimeout(joinTimer);
-    if (!joined) return;
-    joined.room.leave(deliver);
-    cancelLive(joined.room);
-    if (joined.room.isDisposable(options.roomLifetime, unusedLifetime(options))) rooms.delete(joined.id);
+    leave();
   });
 }
 

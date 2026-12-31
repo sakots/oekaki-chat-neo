@@ -2,7 +2,7 @@ import { MAX_LAYERS, isUndoable } from '../shared/op.ts';
 import type { Op } from '../shared/op.ts';
 import { Picture } from '../shared/picture.ts';
 import { WINDOW } from '../shared/protocol.ts';
-import type { ChatMessage } from '../shared/protocol.ts';
+import type { ChatMessage, PersonInfo, ServerMessage } from '../shared/protocol.ts';
 import type { Bake } from './baker.ts';
 import { costOf } from './cost.ts';
 
@@ -17,6 +17,14 @@ const MAX_KNOWN_IDS = 5000;
 
 export type Send = (data: string) => void;
 
+export interface Person {
+  session: string;
+  name: string;
+  /** 接続元のIP */
+  address: string;
+  admin: boolean;
+}
+
 interface Entry {
   id: string;
   json: string;
@@ -28,15 +36,18 @@ interface Entry {
 }
 
 export class Room {
-  readonly #members = new Set<Send>();
+  /** 配信先と、その人の番号 */
+  readonly #members = new Map<Send, number>();
   readonly #bake: Bake;
   /** 焼き込んでいない操作。最後の `WINDOW` 個だけを取り消せる。配信と入室時の履歴で同じJSON文字列を使い回す */
   readonly #entries: Entry[] = [];
   /** 入室時の合言葉と、部屋の中での番号 */
   readonly #authors = new Map<string, number>();
+  /** 番号順に並べた、これまでに入室した人 */
+  readonly #people: (Person & { drewAt: number })[] = [];
   readonly #layers = new Set(new Picture().state.layers.map(({ id }) => id));
   readonly #knownIds = new Set<string>();
-  readonly #chats: ChatMessage[] = [];
+  #chats: ChatMessage[] = [];
   #seq = 0;
   /** 最後の人が退室した時刻 */
   #emptySince = 0;
@@ -56,7 +67,7 @@ export class Room {
 
   /** 使っているメモリのおおよその量（バイト） */
   get bytes(): number {
-    return (this.#baked?.length ?? 0) + this.#textLength + (this.#authors.size + this.#knownIds.size) * 100;
+    return (this.#baked?.length ?? 0) + this.#textLength + this.#authors.size * 300 + this.#knownIds.size * 100;
   }
 
   /** 最後の人が退室してから `lifetime` ミリ秒が過ぎたか。何も残っていない部屋では `unusedLifetime` を使う */
@@ -67,12 +78,13 @@ export class Room {
   }
 
   /** 部屋の中での番号を返す。履歴を送ってから配信先に加える。途中で待たないので、間の操作や発言は抜けも重なりもしない */
-  join(session: string, member: Send, welcome = member): number {
-    const you = this.#authors.get(session) ?? this.#authors.size;
-    this.#authors.set(session, you);
+  join(person: Person, member: Send, welcome = member): number {
+    const you = this.#authors.get(person.session) ?? this.#authors.size;
+    this.#authors.set(person.session, you);
+    this.#people[you] = { ...person, drewAt: this.#people[you]?.drewAt ?? 0 };
     const entries = this.#entries.map(({ json, by, active }) => `{"op":${json},"active":${active},"mine":${by === you}}`).join();
-    welcome(`{"type":"welcome","seq":${this.#seq},"baked":${this.#baked},"entries":[${entries}],"chats":${JSON.stringify(this.#chats)}}`);
-    this.#members.add(member);
+    welcome(`{"type":"welcome","seq":${this.#seq},"baked":${this.#baked},"entries":[${entries}],"chats":${JSON.stringify(this.#chats)},"admin":${person.admin}}`);
+    this.#members.set(member, you);
     return you;
   }
 
@@ -99,6 +111,8 @@ export class Room {
       this.#layers.delete(op.layer);
     }
     this.#remember(op.id);
+    const person = this.#people[by];
+    if (person) person.drewAt = Date.now();
     const json = JSON.stringify(op);
     if (op.type !== 'undo' && op.type !== 'redo') {
       this.#entries.push({ id: op.id, json, by, undoable: isUndoable(op), active: true, cost: costOf(op) });
@@ -110,16 +124,54 @@ export class Room {
   }
 
   /** 再送された発言は無視する */
-  chat(chat: ChatMessage): void {
-    if (this.#chats.some(({ id }) => id === chat.id)) return;
+  chat(id: string, text: string, by: number): void {
+    if (this.#chats.some((chat) => chat.id === id)) return;
+    const { name, admin } = this.#people[by]!;
+    const chat: ChatMessage = { id, name, text, at: Date.now(), by, admin };
     this.#chats.push(chat);
     this.#textLength += chat.text.length * 2;
     if (this.#chats.length > MAX_CHATS) this.#textLength -= this.#chats.shift()!.text.length * 2;
     this.broadcast(JSON.stringify({ type: 'chat', chat }));
   }
 
+  person(by: number): Person | undefined {
+    return this.#people[by];
+  }
+
+  /** 部屋にいる人と、描いたものか発言が残っている人 */
+  people(): PersonInfo[] {
+    const online = new Set(this.#members.values());
+    const drawn = new Map<number, number>();
+    for (const { by, active } of this.#entries.slice(-WINDOW)) if (active) drawn.set(by, (drawn.get(by) ?? 0) + 1);
+    const talked = new Set(this.#chats.map(({ by }) => by));
+    return this.#people
+      .map(({ name, admin, drewAt }, by) => ({ by, name, admin, online: online.has(by), drawn: drawn.get(by) ?? 0, drewAt }))
+      .filter((person) => person.online || person.drawn > 0 || talked.has(person.by));
+  }
+
+  removeChats(remove: (chat: ChatMessage) => boolean): void {
+    const removed = this.#chats.filter(remove);
+    if (removed.length === 0) return;
+    for (const chat of removed) this.#textLength -= chat.text.length * 2;
+    this.#chats = this.#chats.filter((chat) => !removed.includes(chat));
+    this.broadcast(JSON.stringify({ type: 'chatRemoved', ids: removed.map(({ id }) => id) } satisfies ServerMessage));
+  }
+
+  /** 1人の、取り消せる操作とすべての発言を消す */
+  erase(by: number): void {
+    // 新しい順に取り消すと、画面側で描き直す量が少ない
+    for (const entry of this.#entries.slice(-WINDOW).reverse()) {
+      if (entry.by !== by || !entry.active || !entry.undoable) continue;
+      entry.active = false;
+      const seq = ++this.#seq;
+      const op: Op = { type: 'undo', id: `erase-${seq}`, target: entry.id };
+      this.broadcast(JSON.stringify({ type: 'op', seq, op } satisfies ServerMessage));
+    }
+    this.removeChats((chat) => chat.by === by);
+  }
+
   broadcast(data: string, except?: Send): void {
-    for (const send of this.#members) if (send !== except) send(data);
+    for (const send of this.#members.keys()) if (send !== except) send(data);
   }
 
   #remember(id: string): void {

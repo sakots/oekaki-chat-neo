@@ -18,6 +18,22 @@ export interface ChatMessage {
   text: string;
   /** サーバーが受理した時刻（UNIX時間、ミリ秒） */
   at: number;
+  /** 発言した人の、部屋の中での番号 */
+  by: number;
+  /** 運営者の発言か */
+  admin: boolean;
+}
+
+/** 運営者に見せる、部屋にいる人と、描くか発言した人 */
+export interface PersonInfo {
+  by: number;
+  name: string;
+  admin: boolean;
+  online: boolean;
+  /** 直近の `WINDOW` 回のうち、この人が描いて残っている数 */
+  drawn: number;
+  /** 最後に描いた時刻（UNIX時間、ミリ秒）。描いていなければ0 */
+  drewAt: number;
 }
 
 /** 引いている途中の線の続き。`style` は最初の1回だけ付ける */
@@ -51,16 +67,25 @@ export type ClientMessage =
   | { type: 'join'; room: string; name: string; session: string; password: string }
   | { type: 'op'; op: Op }
   | LiveMessage
-  | { type: 'chat'; id: string; text: string };
+  | { type: 'chat'; id: string; text: string }
+  /** ここから下は、運営者だけが送れる */
+  | { type: 'people' }
+  /** `erase` なら、その人の絵と発言も消す */
+  | { type: 'ban'; by: number; erase: boolean }
+  | { type: 'removeChat'; id: string };
 
 export type ServerMessage =
   /** `baked` に `entries` の有効な操作を順に適用すると今の絵になる。`seq` は最後の操作の連番 */
-  | { type: 'welcome'; seq: number; baked: BakedPicture | null; entries: HistoryEntry[]; chats: ChatMessage[] }
+  | { type: 'welcome'; seq: number; baked: BakedPicture | null; entries: HistoryEntry[]; chats: ChatMessage[]; admin: boolean }
   | { type: 'op'; seq: number; op: Op }
   | LiveMessage
   /** 途中の線が、確定せずに終わった */
   | { type: 'cancel'; id: string }
   | { type: 'chat'; chat: ChatMessage }
+  | { type: 'chatRemoved'; ids: string[] }
+  | { type: 'people'; people: PersonInfo[] }
+  /** 画面に少しの間だけ出す知らせ */
+  | { type: 'notice'; text: string }
   /** 操作か発言を1つ断った。接続は続く */
   | { type: 'rejected'; id: string; reason: string }
   /** 接続を断った。この後に切断する。`needsPassword` は、運営者の正しい合言葉が要ることを表す */
@@ -109,6 +134,14 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       const text = parseText(value.text, MAX_CHAT_LENGTH);
       return isId(value.id) && text !== null ? { type: 'chat', id: value.id, text } : null;
     }
+    case 'people':
+      return { type: 'people' };
+    case 'ban': {
+      const { by, erase } = value;
+      return Number.isSafeInteger(by) && typeof erase === 'boolean' ? { type: 'ban', by: by as number, erase } : null;
+    }
+    case 'removeChat':
+      return isId(value.id) ? { type: 'removeChat', id: value.id } : null;
     default:
       return null;
   }

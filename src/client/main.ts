@@ -1,16 +1,14 @@
 import { MAX_NAME_LENGTH, isRoomId } from '../shared/protocol.ts';
 import type { ServerMessage } from '../shared/protocol.ts';
+import { adminPassword } from './admin-password.ts';
 import { setUpBoard, unpackPicture } from './board.ts';
 import { setUpChat } from './chat.ts';
 import { Connection } from './connection.ts';
 import { element } from './dom.ts';
+import { randomId } from './id.ts';
+import { setUpPeople } from './people.ts';
 
 const NAME_KEY = 'oekaki-chat-neo:name';
-
-/** LANのHTTPでは crypto.randomUUID を使えないので、乱数から作る */
-function randomId(): string {
-  return Array.from(crypto.getRandomValues(new Uint32Array(3)), (value) => value.toString(36)).join('');
-}
 
 /** 同じタブで入り直したときに、自分の操作を取り消せるようにする合言葉 */
 function sessionOf(room: string): string {
@@ -48,6 +46,7 @@ function setUpRoom(room: string): void {
   /** 接続をやり直すたびに変わる番号 */
   let visits = 0;
   const board = setUpBoard((message) => connection?.send(message), nextId);
+  const people = setUpPeople((message) => connection?.send(message));
   const chat = setUpChat((message) => connection?.send(message), nextId);
 
   async function receive(message: ServerMessage): Promise<void> {
@@ -60,7 +59,9 @@ function setUpRoom(room: string): void {
         entry.hidden = true;
         roomView.hidden = false;
         board.restore(picture, message);
-        chat.restore(message.chats);
+        if (message.admin) adminPassword.keep(passwordInput.value);
+        chat.restore(message.chats, message.admin);
+        people.enable(message.admin);
         status.textContent = '';
         break;
       }
@@ -76,13 +77,19 @@ function setUpRoom(room: string): void {
       case 'chat':
         chat.append([message.chat]);
         break;
+      case 'chatRemoved':
+        chat.remove(message.ids);
+        break;
+      case 'people':
+        people.show(message.people);
+        break;
+      case 'notice':
+        showNotice(message.text);
+        break;
       case 'rejected':
         board.reject(message.id);
         chat.reject(message.id);
-        if (message.reason === '') break;
-        status.textContent = message.reason;
-        clearTimeout(noticeTimer);
-        noticeTimer = window.setTimeout(() => (status.textContent = ''), 5000);
+        if (message.reason !== '') showNotice(message.reason);
         break;
       case 'refused':
         board.disable();
@@ -92,11 +99,18 @@ function setUpRoom(room: string): void {
         entryError.textContent = message.reason;
         enter.disabled = false;
         if (message.needsPassword) {
+          adminPassword.forget();
           passwordField.hidden = false;
           passwordInput.select();
         }
         break;
     }
+  }
+
+  function showNotice(text: string): void {
+    status.textContent = text;
+    clearTimeout(noticeTimer);
+    noticeTimer = window.setTimeout(() => (status.textContent = ''), 5000);
   }
 
   function disconnected(): void {
@@ -109,6 +123,8 @@ function setUpRoom(room: string): void {
   }
 
   entry.hidden = false;
+  passwordInput.value = adminPassword.get();
+  passwordField.hidden = passwordInput.value === '';
   nameInput.value = localStorage.getItem(NAME_KEY) ?? '';
   nameInput.focus();
   nameInput.oninput = () => nameInput.setCustomValidity('');

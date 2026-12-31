@@ -4,19 +4,34 @@ import { element } from './dom.ts';
 
 type OutgoingChat = Extract<ClientMessage, { type: 'chat' }>;
 
-export function setUpChat(send: (message: OutgoingChat) => void, nextId: () => string) {
+export function setUpChat(send: (message: ClientMessage) => void, nextId: () => string) {
   const list = element('chat-log');
   const input = element<HTMLInputElement>('chat-text');
   const button = element<HTMLFormElement>('chat-form').querySelector('button')!;
   /** 届いたか確定していない自分の発言 */
   const pending = new Map<string, OutgoingChat>();
+  const items = new Map<string, HTMLLIElement>();
+  let isAdmin = false;
 
   function append(chats: readonly ChatMessage[]): void {
     // 過去の会話を読んでいる間は、位置を動かさない
     const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
-    for (const chat of chats) pending.delete(chat.id);
-    list.append(...chats.map(renderChat));
+    for (const chat of chats) {
+      pending.delete(chat.id);
+      const item = renderChat(chat);
+      if (isAdmin) item.append(removeButton(chat));
+      items.set(chat.id, item);
+      list.append(item);
+    }
     if (atBottom) list.scrollTop = list.scrollHeight;
+  }
+
+  function removeButton({ id }: ChatMessage): HTMLButtonElement {
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '消す';
+    remove.onclick = () => send({ type: 'removeChat', id });
+    return remove;
   }
 
   input.oninput = () => input.setCustomValidity('');
@@ -38,13 +53,21 @@ export function setUpChat(send: (message: OutgoingChat) => void, nextId: () => s
 
   return {
     /** 履歴で置き換え、届いていなかった自分の発言を送り直す */
-    restore(chats: readonly ChatMessage[]): void {
+    restore(chats: readonly ChatMessage[], admin: boolean): void {
+      isAdmin = admin;
+      items.clear();
       list.replaceChildren();
       append(chats);
       for (const message of pending.values()) send(message);
       button.disabled = false;
     },
     append,
+    remove(ids: readonly string[]): void {
+      for (const id of ids) {
+        items.get(id)?.remove();
+        items.delete(id);
+      }
+    },
     reject(id: string): void {
       const message = pending.get(id);
       if (!message) return;
@@ -59,16 +82,20 @@ export function setUpChat(send: (message: OutgoingChat) => void, nextId: () => s
   };
 }
 
-function renderChat({ name, text, at }: ChatMessage): HTMLLIElement {
+function renderChat({ name, text, at, by, admin }: ChatMessage): HTMLLIElement {
   const item = document.createElement('li');
   const author = document.createElement('b');
+  const number = document.createElement('small');
   const time = document.createElement('time');
   const body = document.createElement('p');
   const date = new Date(at);
   author.textContent = name;
+  // 名前は誰でも名乗れるので、サーバーが決めた番号と印を添える
+  number.textContent = admin ? '運営者' : `#${by}`;
+  number.classList.toggle('admin', admin);
   time.dateTime = date.toISOString();
   time.textContent = date.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
   body.textContent = text;
-  item.append(author, time, body);
+  item.append(author, number, time, body);
   return item;
 }
