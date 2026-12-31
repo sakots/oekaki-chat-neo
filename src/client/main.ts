@@ -12,6 +12,14 @@ function randomId(): string {
   return Array.from(crypto.getRandomValues(new Uint32Array(3)), (value) => value.toString(36)).join('');
 }
 
+/** 同じタブで入り直したときに、自分の操作を取り消せるようにする合言葉 */
+function sessionOf(room: string): string {
+  const key = `oekaki-chat-neo:session:${room}`;
+  const session = sessionStorage.getItem(key) ?? randomId();
+  sessionStorage.setItem(key, session);
+  return session;
+}
+
 const roomId = location.pathname.slice('/room/'.length);
 if (isRoomId(roomId)) setUpRoom(roomId);
 else setUpLobby();
@@ -29,9 +37,9 @@ function setUpRoom(room: string): void {
   const roomView = element('room');
   const status = element('status');
 
-  const sessionId = randomId();
+  const pageId = randomId();
   let messageCount = 0;
-  const nextId = () => `${sessionId}-${messageCount++}`;
+  const nextId = () => `${pageId}-${messageCount++}`;
 
   let connection: Connection | undefined;
   let noticeTimer = 0;
@@ -110,7 +118,7 @@ function setUpRoom(room: string): void {
     localStorage.setItem(NAME_KEY, name);
     entryError.textContent = '';
     enter.disabled = true;
-    connection = new Connection(room, name, receive, disconnected);
+    connection = new Connection(room, name, sessionOf(room), receive, disconnected);
   };
 
   const roomUrl = element<HTMLInputElement>('room-url');

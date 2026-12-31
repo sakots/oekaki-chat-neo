@@ -18,8 +18,8 @@ import type { TextInput } from '../neo/text.ts';
 import type { Toolbar } from '../neo/toolbar.ts';
 import { BEZIER, CLEAR, COPY, FILL, FREEHAND, LINE, MERGE, OVAL, OVAL_OUTLINE, RECT, RECT_OUTLINE, TEXT } from '../neo/tools.ts';
 import {
-  CANVAS_HEIGHT, CANVAS_WIDTH, ERASE_TOOLS, FILL_TOOLS, FLOOD_TOOLS, MAX_POINTS, MAX_STROKE_LENGTH, TRANSFORM_TOOLS,
-  clampX, clampY, stepsBetween,
+  CANVAS_HEIGHT, CANVAS_WIDTH, ERASE_TOOLS, FILL_TOOLS, FLOOD_TOOLS, MAX_POINTS, TRANSFORM_TOOLS,
+  clampX, clampY, maxStrokeLength, stepsBetween,
 } from '../shared/op.ts';
 import type { LineStyle } from '../shared/op.ts';
 import type { Board } from './board.ts';
@@ -91,7 +91,7 @@ export function setUpPainter(canvas: HTMLCanvasElement, container: HTMLElement, 
     }
     const [x0, y0] = [points.at(-2)!, points.at(-1)!];
     const steps = stepsBetween(x0, y0, x, y);
-    if (points.length >= MAX_POINTS * 2 || stroke.length + steps > MAX_STROKE_LENGTH) {
+    if (points.length >= MAX_POINTS * 2 || stroke.length + steps > maxStrokeLength(style.tool)) {
       // 1つの操作の上限に達したら、続きを次の線にする
       finishStroke();
       startStroke(pointerId, style, x0, y0);

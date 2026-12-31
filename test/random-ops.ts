@@ -1,5 +1,5 @@
 import { baseTool, maxSizeFor } from '../src/neo/tools.ts';
-import type { Op } from '../src/shared/op.ts';
+import type { PictureOp } from '../src/shared/op.ts';
 
 /** 決まった種から、0以上 max 未満の整数を順に返す */
 export function createRandom(seed: number): (max: number) => number {
@@ -10,7 +10,7 @@ export function createRandom(seed: number): (max: number) => number {
 }
 
 /** 狭い範囲に重なり合う、いろいろな操作を作る */
-export function randomOp(random: (max: number) => number, id: string, layers = ['0', '1']): Op {
+export function randomOp(random: (max: number) => number, id: string, layers = ['0', '1']): PictureOp {
   const pick = <T>(values: readonly T[]): T => values[random(values.length)]!;
   const layer = pick(layers);
   const color = `#${random(0x1000000).toString(16).padStart(6, '0')}`;

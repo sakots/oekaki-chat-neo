@@ -1,11 +1,16 @@
-import { TRANSPARENT_PIXEL, emptyRect } from '../neo/brush.ts';
+import { TRANSPARENT_PIXEL, cutPixels, emptyRect } from '../neo/brush.ts';
 import type { Brush, Rect } from '../neo/brush.ts';
 import { TILE_COUNT, footprintOf, forEachStrokeTile, forEachTile, overlaps, tileRect } from '../shared/footprint.ts';
 import type { Footprint } from '../shared/footprint.ts';
 import { CANVAS_WIDTH } from '../shared/op.ts';
-import type { LineStyle, Op } from '../shared/op.ts';
+import type { LineStyle, PictureOp } from '../shared/op.ts';
 import { Picture, beginLine } from '../shared/picture.ts';
 import type { LayerState } from '../shared/picture.ts';
+import { WINDOW } from '../shared/protocol.ts';
+import type { HistoryEntry } from '../shared/protocol.ts';
+
+/** 取り消しのために持つ画素の合計の上限（バイト） */
+const MAX_JOURNAL_BYTES = 256 * 1024 * 1024;
 
 /** 描いている途中か、確定を待っている線 */
 interface Live {
@@ -19,6 +24,58 @@ interface Live {
   finished: boolean;
 }
 
+/** 操作で変わった所の、変わる前の状態。取り消しの途中では、変わった後の状態と入れ替えて使う */
+interface Journal {
+  tiles: { layer: string; tile: number; pixels: Uint8ClampedArray }[];
+  state: LayerState | undefined;
+  bytes: number;
+}
+
+interface Entry {
+  op: PictureOp;
+  footprint: Footprint;
+  active: boolean;
+  /** 無効な操作と、画素の合計の上限を超えて捨てた操作では undefined */
+  journal: Journal | undefined;
+}
+
+/** 画素が変わりうるレイヤー */
+function writtenLayers(op: PictureOp, { layers }: LayerState): string[] {
+  switch (op.type) {
+    case 'clear':
+    case 'merge':
+    case 'mergeVisible':
+    case 'mergeLayers':
+      return layers.map(({ id }) => id);
+    case 'copy':
+      return [op.target];
+    case 'alpha':
+    case 'move':
+    case 'add':
+    case 'remove':
+    case 'property':
+      return [];
+    default:
+      return [op.layer];
+  }
+}
+
+/** 1タイルを切り出す。`data` がなければ透明にする */
+function cutTile(data: Uint8ClampedArray | undefined, tile: number): Uint8ClampedArray {
+  const rect = tileRect(tile);
+  if (data) return cutPixels(data, CANVAS_WIDTH, rect);
+  const words = new Uint32Array((rect.right - rect.left) * (rect.bottom - rect.top)).fill(TRANSPARENT_PIXEL);
+  return new Uint8ClampedArray(words.buffer);
+}
+
+function pasteTile(data: Uint8ClampedArray, pixels: Uint8ClampedArray, tile: number): void {
+  const { left, top, right, bottom } = tileRect(tile);
+  const rowLength = (right - left) * 4;
+  for (let y = top; y < bottom; y++) {
+    data.set(pixels.subarray((y - top) * rowLength, (y - top + 1) * rowLength), (y * CANVAS_WIDTH + left) * 4);
+  }
+}
+
 /** `from` の1タイルを `to` へ写す。`from` がなければ透明にする */
 function copyTile(to: Uint8ClampedArray, from: Uint8ClampedArray | undefined, tile: number): void {
   const { left, top, right, bottom } = tileRect(tile);
@@ -28,6 +85,10 @@ function copyTile(to: Uint8ClampedArray, from: Uint8ClampedArray | undefined, ti
     if (from) to.set(from.subarray(start * 4, end * 4), start * 4);
     else new Uint32Array(to.buffer).fill(TRANSPARENT_PIXEL, start, end);
   }
+}
+
+function isSameState(a: LayerState, b: LayerState): boolean {
+  return a === b || JSON.stringify(a) === JSON.stringify(b);
 }
 
 function isSame(a: readonly number[], b: readonly number[]): boolean {
@@ -43,6 +104,9 @@ export class Timeline {
   readonly dirty = new Uint8Array(TILE_COUNT);
   readonly #onChange: () => void;
   #picture = new Picture();
+  /** 直近の操作。サーバーと同じ数だけ持つ */
+  #entries: Entry[] = [];
+  #journalBytes = 0;
   /** 途中の線があるレイヤーの、表示用の写し */
   readonly #views = new Map<string, Uint8ClampedArray>();
   readonly #lives = new Map<string, Live>();
@@ -64,12 +128,14 @@ export class Timeline {
   }
 
   /** サーバーから受け取った絵で置き換える。途中の線は捨てる */
-  load(picture: Picture, ops: readonly Op[]): void {
+  load(picture: Picture, entries: readonly HistoryEntry[]): void {
     this.#picture = picture;
     this.#views.clear();
     this.#lives.clear();
     this.#changes = [];
-    for (const op of ops) picture.apply(op);
+    this.#journalBytes = 0;
+    this.#entries = entries.map(({ op, active }) => ({ op, active, footprint: footprintOf(op), journal: undefined }));
+    for (const entry of this.#entries) if (entry.active) this.#run(entry);
     this.dirty.fill(1);
     this.#onChange();
   }
@@ -124,22 +190,115 @@ export class Timeline {
     this.#settle([live.footprint]);
   }
 
-  /** 確定した操作を、受け取った順に適用する */
-  commit(op: Op): void {
+  /** 確定した操作を、受け取った順に適用する。絵もレイヤーも変わらなければ false を返す */
+  commit(op: PictureOp): boolean {
     const live = this.#lives.get(op.id);
     const footprint = footprintOf(op);
+    const entry: Entry = { op, footprint, active: true, journal: undefined };
+    this.#entries.push(entry);
     if (live && op.type === 'stroke' && !live.tainted && isSame(live.points, op.points)) {
       this.finish(op.id);
       const view = this.#views.get(op.layer)!;
-      const data = this.#picture.pixelsOf(op.layer);
-      footprint.tiles.forEach((value, tile) => {
-        if (value === 1) copyTile(data, view, tile);
+      this.#run(entry, () => {
+        const data = this.#picture.pixelsOf(op.layer);
+        footprint.tiles.forEach((value, tile) => {
+          if (value === 1) copyTile(data, view, tile);
+        });
       });
     } else {
-      this.#picture.apply(op);
+      this.#run(entry);
     }
+    const changed = entry.journal!.tiles.length > 0 || entry.journal!.state !== undefined;
+    this.#trim();
     this.#lives.delete(op.id);
     this.#settle(live ? [footprint, live.footprint] : [footprint]);
+    return changed;
+  }
+
+  /**
+   * 操作を取り消す・やり直す。対象まで新しい順に戻し、影響を受けた操作だけを計算し直しながら進める。
+   * 戻すための画素が残っていなければ、何もせず false を返す。
+   */
+  setActive(id: string, active: boolean): boolean {
+    const index = this.#entries.findIndex(({ op }) => op.id === id);
+    const [target, ...later] = this.#entries.slice(index);
+    if (index < 0 || !target) return false;
+    if ([target, ...later].some((entry) => entry.active && !entry.journal)) return false;
+
+    for (const entry of later.toReversed()) this.#swap(entry);
+    this.#swap(target);
+    this.#discard(target);
+    target.active = active;
+    if (active) this.#run(target);
+
+    const changed = [target.footprint];
+    for (const entry of later) {
+      if (!entry.active) continue;
+      if (changed.some((footprint) => overlaps(footprint, entry.footprint))) {
+        this.#discard(entry);
+        this.#run(entry);
+        changed.push(entry.footprint);
+      } else {
+        this.#swap(entry);
+      }
+    }
+    this.#trim();
+    this.#settle(changed);
+    return true;
+  }
+
+  /** 操作を適用し、変わる前の画素とレイヤーの構成を控える */
+  #run(entry: Entry, apply = () => this.#picture.apply(entry.op)): void {
+    const picture = this.#picture;
+    const { state } = picture;
+    const before: Journal['tiles'] = [];
+    for (const layer of writtenLayers(entry.op, state)) {
+      const data = picture.existing(layer);
+      entry.footprint.tiles.forEach((value, tile) => {
+        if (value === 1) before.push({ layer, tile, pixels: cutTile(data, tile) });
+      });
+    }
+    apply();
+    const tiles = before.filter(({ layer, tile, pixels }) => {
+      const data = picture.existing(layer);
+      if (!data) return false;
+      const words = new Uint32Array(pixels.buffer);
+      return new Uint32Array(cutTile(data, tile).buffer).some((word, i) => word !== words[i]);
+    });
+    const bytes = tiles.reduce((sum, { pixels }) => sum + pixels.length, 0);
+    entry.journal = { tiles, bytes, state: isSameState(state, picture.state) ? undefined : state };
+    this.#journalBytes += bytes;
+  }
+
+  /** 控えと今の絵を入れ替える */
+  #swap({ journal }: Entry): void {
+    if (!journal) return;
+    const picture = this.#picture;
+    for (const item of journal.tiles) {
+      const data = picture.pixelsOf(item.layer);
+      const current = cutTile(data, item.tile);
+      pasteTile(data, item.pixels, item.tile);
+      item.pixels = current;
+    }
+    if (journal.state) [journal.state, picture.state] = [picture.state, journal.state];
+  }
+
+  #discard(entry: Entry): void {
+    this.#journalBytes -= entry.journal?.bytes ?? 0;
+    entry.journal = undefined;
+  }
+
+  /** 取り消せる範囲と、画素の合計の上限を超えた分を捨てる */
+  #trim(): void {
+    while (this.#entries.length > WINDOW) {
+      const entry = this.#entries.shift()!;
+      this.#discard(entry);
+      if (entry.op.type === 'remove' && !this.#picture.has(entry.op.layer)) this.#picture.forget(entry.op.layer);
+    }
+    for (const entry of this.#entries) {
+      if (this.#journalBytes <= MAX_JOURNAL_BYTES) break;
+      this.#discard(entry);
+    }
   }
 
   #paint(paint: (area: Rect) => void): void {

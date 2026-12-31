@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { footprintOf, tileRect, TILE_COUNT } from '../src/shared/footprint.ts';
 import { CANVAS_WIDTH } from '../src/shared/op.ts';
-import type { Op } from '../src/shared/op.ts';
+import type { PictureOp } from '../src/shared/op.ts';
 import { Picture } from '../src/shared/picture.ts';
 import { createRandom, randomOp } from './random-ops.ts';
 
@@ -38,7 +38,7 @@ test('図形・塗潰し・置き換え・文字を描く', () => {
 
 test('反転・回転・コピーで画素を移す', () => {
   const picture = new Picture();
-  const dot = (id: string): Op => ({ ...line, id, size: 0, points: [10, 20] });
+  const dot = (id: string): PictureOp => ({ ...line, id, size: 0, points: [10, 20] });
   const rect = { left: 10, top: 20, right: 20, bottom: 24 };
   picture.apply(dot('1'));
   picture.apply({ type: 'transform', id: '2', layer: '0', tool: 12, rect });

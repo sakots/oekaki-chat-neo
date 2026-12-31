@@ -1,7 +1,7 @@
 import type { Rect } from '../neo/brush.ts';
 import { CURVE, ROTATE } from '../neo/tools.ts';
 import { CANVAS_HEIGHT, CANVAS_WIDTH } from './op.ts';
-import type { Op } from './op.ts';
+import type { PictureOp } from './op.ts';
 
 export const TILE = 64;
 export const TILE_COLUMNS = Math.ceil(CANVAS_WIDTH / TILE);
@@ -82,7 +82,7 @@ export function forEachStrokeTile(
   }
 }
 
-export function footprintOf(op: Op): Footprint {
+export function footprintOf(op: PictureOp): Footprint {
   const tiles = new Uint8Array(TILE_COUNT);
   const mark = (tile: number) => {
     tiles[tile] = 1;

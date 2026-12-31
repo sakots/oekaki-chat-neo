@@ -19,10 +19,11 @@ export class Connection {
   constructor(
     room: string,
     name: string,
+    session: string,
     onMessage: (message: ServerMessage) => void | Promise<void>,
     onDisconnect: () => void,
   ) {
-    this.#join = { type: 'join', room, name };
+    this.#join = { type: 'join', room, name, session };
     this.#onMessage = onMessage;
     this.#onDisconnect = onDisconnect;
     this.#connect();

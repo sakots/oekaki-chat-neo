@@ -61,7 +61,7 @@ function acceptConnection(rooms: Map<string, Room>, socket: WebSocket): void {
   const opLimit = new RateLimit(10, 120);
   const liveLimit = new RateLimit(60, 600);
   const chatLimit = new RateLimit(1, 10);
-  let joined: { id: string; name: string; room: Room } | undefined;
+  let joined: { id: string; name: string; room: Room; author: number } | undefined;
   /** 中継している途中の線 */
   let liveId: string | undefined;
 
@@ -76,7 +76,7 @@ function acceptConnection(rooms: Map<string, Room>, socket: WebSocket): void {
     socket.close(1008);
   };
 
-  const join = ({ room: id, name }: Extract<ClientMessage, { type: 'join' }>) => {
+  const join = ({ room: id, name, session }: Extract<ClientMessage, { type: 'join' }>) => {
     let room = rooms.get(id);
     if (!room) {
       if (rooms.size >= MAX_ROOMS) return refuse('サーバーの部屋の数が上限に達しています。');
@@ -84,12 +84,11 @@ function acceptConnection(rooms: Map<string, Room>, socket: WebSocket): void {
       rooms.set(id, room);
     }
     if (room.memberCount >= MAX_MEMBERS) return refuse('この部屋は満員です。');
-    joined = { id, name, room };
-    room.join(deliver);
+    joined = { id, name, room, author: room.join(session, deliver) };
   };
 
-  const submit = (room: Room, op: Op) => {
-    const reason = opLimit.take() ? room.submit(op) : '続けて操作しすぎているため、一部の操作を取り消しました。';
+  const submit = ({ room, author }: { room: Room; author: number }, op: Op) => {
+    const reason = opLimit.take() ? room.submit(op, author) : '続けて操作しすぎているため、一部の操作を取り消しました。';
     if (reason !== undefined) {
       send(socket, { type: 'rejected', id: op.id, reason });
       if (liveId === op.id) cancelLive(room);
@@ -122,7 +121,7 @@ function acceptConnection(rooms: Map<string, Room>, socket: WebSocket): void {
     if (socket.readyState !== WebSocket.OPEN) return;
     const message = isBinary ? null : parseClientMessage(String(data));
     if (message?.type === 'join' && !joined) join(message);
-    else if (message?.type === 'op' && joined) submit(joined.room, message.op);
+    else if (message?.type === 'op' && joined) submit(joined, message.op);
     else if (message?.type === 'live' && joined) relayLive(joined.room, message);
     else if (message?.type === 'chat' && joined) chat(joined, message);
     else refuse('通信の内容が正しくありません。ページを再読み込みしてください。');

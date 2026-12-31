@@ -4,11 +4,11 @@ import type { AddressInfo } from 'node:net';
 import { after, before, test } from 'node:test';
 import { inflateSync } from 'node:zlib';
 import { WebSocket } from 'ws';
-import { Room, WINDOW } from '../src/server/room.ts';
+import { Room } from '../src/server/room.ts';
 import { createServer } from '../src/server/server.ts';
-import type { Op, StrokeOp } from '../src/shared/op.ts';
+import type { Op, PictureOp, StrokeOp } from '../src/shared/op.ts';
 import { Picture } from '../src/shared/picture.ts';
-import { MAX_MEMBERS } from '../src/shared/protocol.ts';
+import { MAX_MEMBERS, WINDOW } from '../src/shared/protocol.ts';
 import type { ChatMessage, ServerMessage } from '../src/shared/protocol.ts';
 import { createRandom, randomOp } from './random-ops.ts';
 
@@ -63,7 +63,7 @@ class Client {
 
   /** 履歴と、その後に届いた操作をつないだもの */
   ops(): Op[] {
-    return [...this.of('welcome').flatMap(({ ops }) => ops), ...this.of('op').map(({ op }) => op)];
+    return [...this.of('welcome').flatMap(({ entries }) => entries.map(({ op }) => op)), ...this.of('op').map(({ op }) => op)];
   }
 
   chats(): ChatMessage[] {
@@ -76,10 +76,12 @@ class Client {
   }
 }
 
-async function join(room: string, name = '名前') {
+let sessions = 0;
+
+async function join(room: string, name = '名前', session = `session-${sessions++}`) {
   const client = new Client();
   await once(client.socket, 'open');
-  client.send({ type: 'join', room, name });
+  client.send({ type: 'join', room, name, session });
   await client.until(() => client.received.length > 0);
   return client;
 }
@@ -148,7 +150,7 @@ test('会話の履歴は直近200件を保持する', () => {
   const room = new Room();
   for (let i = 0; i < 201; i++) room.chat({ id: `${i}`, name: 'n', text: 't', at: 0 });
   let welcome = '';
-  room.join((data) => (welcome = data));
+  room.join('s', (data) => (welcome = data));
   const { chats } = JSON.parse(welcome);
   assert.deepEqual([chats.length, chats[0].id, chats[199].id], [200, '1', '200']);
 });
@@ -165,7 +167,7 @@ test('別の部屋には描画も会話も届かない', async () => {
 });
 
 test('不正なデータを送った接続を閉じる', async () => {
-  const invalid = ['{', { type: 'op', op: op('bad', { size: 999 }) }, { type: 'join', room: 'other', name: 'n' }];
+  const invalid = ['{', { type: 'op', op: op('bad', { size: 999 }) }, { type: 'join', room: 'other', name: 'n', session: 's' }];
   for (const message of invalid) {
     const client = await join('invalid');
     client.send(message);
@@ -231,34 +233,76 @@ test('古い操作を焼き込んだ後に入室しても、最初から描い�
   const room = new Room();
   const expected = new Picture();
   const random = createRandom(3);
-  const ops: Op[] = [{ type: 'add', id: 'extra' }, { type: 'remove', id: 'r', layer: '1' }];
+  const ops: PictureOp[] = [{ type: 'add', id: 'extra' }, { type: 'remove', id: 'r', layer: '1' }];
   for (let i = 0; i < WINDOW + 60; i++) ops.push(randomOp(random, `b-${i}`, ['0', 'extra']));
   for (const op of ops) {
-    room.submit(op);
+    room.submit(op, 1);
     expected.apply(op);
   }
   let welcome = '';
-  room.join((data) => (welcome = data));
-  const { seq, baked, ops: recent } = JSON.parse(welcome) as Extract<ServerMessage, { type: 'welcome' }>;
+  room.join('s', (data) => (welcome = data));
+  const { seq, baked, entries: recent } = JSON.parse(welcome) as Extract<ServerMessage, { type: 'welcome' }>;
   assert.deepEqual([seq, recent.length], [ops.length, WINDOW]);
   const data = new Uint8ClampedArray(inflateSync(Buffer.from(baked!.pixels, 'base64')));
   const size = data.length / baked!.layers.length;
   const picture = new Picture(baked!.state, baked!.layers.map((id, i) => [id, data.slice(i * size, (i + 1) * size)]));
-  for (const op of recent) picture.apply(op);
+  for (const { op } of recent) picture.apply(op);
   assert.deepEqual(picture.state, expected.state);
   for (const { id } of expected.state.layers) {
     assert.ok(Buffer.from(picture.pixelsOf(id).buffer).equals(Buffer.from(expected.pixelsOf(id).buffer)));
   }
 });
 
+test('自分の操作だけを取り消せて、後から入室した人にも伝わる', async () => {
+  const [a, b] = await Promise.all([join('undo', 'a', 'secret-a'), join('undo', 'b', 'secret-b')]);
+  a.draw('a-1');
+  await b.until(() => b.ops().length === 1);
+  b.send({ type: 'op', op: { type: 'undo', id: 'u-1', target: 'a-1' } });
+  await b.until(() => b.of('rejected').length === 1);
+
+  await a.leave();
+  // 同じ合言葉で入り直すと、前の操作を取り消せる
+  const again = await join('undo', 'a', 'secret-a');
+  const { entries } = again.of('welcome')[0]!;
+  assert.deepEqual(entries.map(({ mine, active }) => [mine, active]), [[true, true]]);
+  again.send({ type: 'op', op: { type: 'undo', id: 'u-2', target: 'a-1' } });
+  await b.until(() => b.ops().length === 2);
+  const late = await join('undo');
+  assert.deepEqual(late.of('welcome')[0]!.entries.map(({ active }) => active), [false]);
+  assert.ok(!JSON.stringify([...late.received, ...b.received]).includes('secret-a'));
+});
+
+test('取り消せない指定を断る', () => {
+  const room = new Room();
+  room.submit(op('1'), 1);
+  room.submit({ type: 'add', id: '2' }, 1);
+  assert.ok(room.submit({ type: 'redo', id: '3', target: '1' }, 1));
+  assert.ok(room.submit({ type: 'undo', id: '4', target: '2' }, 1));
+  assert.ok(room.submit({ type: 'undo', id: '5', target: 'none' }, 1));
+  assert.equal(room.submit({ type: 'undo', id: '6', target: '1' }, 1), undefined);
+  assert.ok(room.submit({ type: 'undo', id: '7', target: '1' }, 1));
+  assert.equal(room.submit({ type: 'redo', id: '8', target: '1' }, 1), undefined);
+});
+
+test('取り消したまま古くなった操作は、焼き込んだ絵に入れない', () => {
+  const room = new Room();
+  room.submit(op('undone'), 1);
+  room.submit({ type: 'undo', id: 'u', target: 'undone' }, 1);
+  for (let i = 0; i < WINDOW; i++) room.submit({ type: 'alpha', id: `${i}`, layer: '0', alpha: i % 256 }, 1);
+  let welcome = '';
+  room.join('s', (data) => (welcome = data));
+  assert.equal(JSON.parse(welcome).baked, null);
+  assert.ok(room.submit({ type: 'redo', id: 'r', target: 'undone' }, 1));
+});
+
 test('レイヤーの枚数を1〜10枚に保つ', () => {
   const room = new Room();
-  for (let i = 0; i < 8; i++) assert.equal(room.submit({ type: 'add', id: `l${i}` }), undefined);
-  assert.ok(room.submit({ type: 'add', id: 'over' }));
+  for (let i = 0; i < 8; i++) assert.equal(room.submit({ type: 'add', id: `l${i}` }, 1), undefined);
+  assert.ok(room.submit({ type: 'add', id: 'over' }, 1));
   for (const layer of ['0', '1', 'l0', 'l1', 'l2', 'l3', 'l4', 'l5', 'l6']) {
-    assert.equal(room.submit({ type: 'remove', id: `r-${layer}`, layer }), undefined);
+    assert.equal(room.submit({ type: 'remove', id: `r-${layer}`, layer }, 1), undefined);
   }
-  assert.ok(room.submit({ type: 'remove', id: 'last', layer: 'l7' }));
+  assert.ok(room.submit({ type: 'remove', id: 'last', layer: 'l7' }, 1));
 });
 
 test('部屋のURLで画面を返し、知らないURLは404にする', async () => {

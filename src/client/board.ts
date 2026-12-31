@@ -7,13 +7,14 @@ import { createTopbar } from '../neo/topbar.ts';
 import { createView } from '../neo/view.ts';
 import { keepInside } from '../neo/window.ts';
 import { TILE_COLUMNS, TILE_COUNT, tileRect } from '../shared/footprint.ts';
-import { CANVAS_HEIGHT, CANVAS_WIDTH, MAX_LAYER_NAME_LENGTH } from '../shared/op.ts';
+import { CANVAS_HEIGHT, CANVAS_WIDTH, MAX_LAYER_NAME_LENGTH, isUndoable } from '../shared/op.ts';
 import type { LineStyle, Op } from '../shared/op.ts';
 import { Picture } from '../shared/picture.ts';
 import type { LayerInfo } from '../shared/picture.ts';
 import { MAX_LIVE_POINTS } from '../shared/protocol.ts';
 import type { BakedPicture, ClientMessage, LiveMessage, ServerMessage } from '../shared/protocol.ts';
 import { element } from './dom.ts';
+import { History } from './history.ts';
 import { OpLog } from './op-log.ts';
 import { setUpPainter } from './painter.ts';
 import { Timeline } from './timeline.ts';
@@ -44,6 +45,9 @@ export function setUpBoard(send: (message: ClientMessage) => void, nextId: () =>
   canvas.height = CANVAS_HEIGHT;
 
   const log = new OpLog();
+  const history = new History();
+  /** このページで最初の入室を済ませたか */
+  let visited = false;
   let online = false;
   let frame = 0;
   const requestRender = () => {
@@ -95,6 +99,19 @@ export function setUpBoard(send: (message: ClientMessage) => void, nextId: () =>
   function enqueue(op: Op): void {
     log.add(op);
     send({ type: 'op', op });
+    if (isUndoable(op)) history.push(op.id);
+    // ShiPainterNEOと同じく、レイヤーを増減したら前の操作には戻れない
+    else if (op.type === 'add' || op.type === 'remove') history.clear();
+  }
+
+  function step(type: 'undo' | 'redo'): void {
+    if (!online) return;
+    const target = history[type]();
+    if (target !== undefined) submit({ type, target });
+  }
+
+  function forgetOp(id: string): void {
+    history.retain((other) => other !== id);
   }
 
   function flushLive(): void {
@@ -133,7 +150,11 @@ export function setUpBoard(send: (message: ClientMessage) => void, nextId: () =>
   };
 
   const layoutView = createView(container, canvas, {});
-  createTopbar(container, { fill: () => toolbar.startFill() }, element('share'));
+  createTopbar(container, {
+    undo: () => step('undo'),
+    redo: () => step('redo'),
+    fill: () => toolbar.startFill(),
+  }, element('share'));
   const toolbar = createToolbar(container, {}, {
     previewAlpha({ id }, alpha) {
       if (!online) return;
@@ -172,10 +193,17 @@ export function setUpBoard(send: (message: ClientMessage) => void, nextId: () =>
 
   return {
     /** `picture` に直近の操作を重ねたサーバーの絵に置き換え、届いていなかった自分の操作を送り直す */
-    restore(picture: Picture, { seq, ops }: Extract<ServerMessage, { type: 'welcome' }>): void {
-      log.reset(seq, ops);
+    restore(picture: Picture, { seq, entries }: Extract<ServerMessage, { type: 'welcome' }>): void {
+      log.reset(seq, entries.map(({ op }) => op));
       previewed = undefined;
-      timeline.load(picture, ops);
+      timeline.load(picture, entries);
+      if (visited) {
+        const known = new Set([...entries.map(({ op }) => op.id), ...log.pending.map(({ id }) => id)]);
+        history.retain((id) => known.has(id));
+      } else {
+        for (const { op, active, mine } of entries) if (mine && active && isUndoable(op)) history.push(op.id);
+        visited = true;
+      }
       updateLayers();
       for (const op of log.pending) {
         if (op.type === 'stroke') {
@@ -189,16 +217,23 @@ export function setUpBoard(send: (message: ClientMessage) => void, nextId: () =>
       online = true;
       canvas.classList.remove('offline');
     },
-    /** 確定した操作を適用する。連番が続いていなければ false を返す */
+    /** 確定した操作を適用する。連番が続いていないか、取り消しに要る画素がなければ false を返す */
     confirm(seq: number, op: Op): boolean {
       if (!log.confirm(seq, op.id)) return false;
-      timeline.commit(op);
+      if (op.type === 'undo' || op.type === 'redo') {
+        if (!timeline.setActive(op.target, op.type === 'redo')) return false;
+      } else if (!timeline.commit(op)) {
+        forgetOp(op.id);
+      }
       settlePreview(op.id);
       if (timeline.state.layers !== shownLayers) updateLayers();
       return true;
     },
     reject(id: string): void {
-      if (!log.settle(id)) return;
+      const op = log.pending.find((pending) => pending.id === id);
+      if (!op) return;
+      log.settle(id);
+      forgetOp(op.type === 'undo' || op.type === 'redo' ? op.target : id);
       timeline.cancel(id);
       settlePreview(id);
     },

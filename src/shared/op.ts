@@ -7,15 +7,14 @@ import type { Mask, StrokeStyle } from '../neo/stroke.ts';
 import { TEXTURE_COUNT } from '../neo/texture.ts';
 import {
   AIRBRUSH, EIN, ERASER, FLIP_HORIZONTAL, FLIP_VERTICAL, LINE, OVAL_OUTLINE, PEN, PENCIL, RECT, RECT_ERASER, ROTATE,
-  SOFT_ERASER, baseTool, maxSizeFor,
+  SOFT_ERASER, WATER, baseTool, maxSizeFor,
 } from '../neo/tools.ts';
 
 export const CANVAS_WIDTH = 1280;
 export const CANVAS_HEIGHT = 800;
 export const MAX_LAYERS = 10;
-/** 1本の線の点の数と、延べの長さ（ドット） */
+/** 1本の線の点の数 */
 export const MAX_POINTS = 5000;
-export const MAX_STROKE_LENGTH = 60_000;
 export const MAX_LAYER_NAME_LENGTH = 40;
 /** 字形の区間の数 */
 const MAX_TEXT_RUNS = 10_000;
@@ -35,7 +34,7 @@ export interface LineStyle extends StrokeStyle {
 export type StrokeOp = { type: 'stroke'; id: string; points: number[] } & LineStyle;
 
 /** 絵やレイヤーを変える1回の操作。全員が同じ順序で適用する */
-export type Op =
+export type PictureOp =
   /** `points` は通った位置の x, y を交互に並べたもの */
   | StrokeOp
   /** 四角・楕円の塗り、消去、効果 */
@@ -65,6 +64,17 @@ export type Op =
   | { type: 'remove'; id: string; layer: string }
   | { type: 'property'; id: string; layer: string; name: string; mode: BlendMode };
 
+export type Op =
+  | PictureOp
+  /** `target` の操作を取り消す・やり直す */
+  | { type: 'undo'; id: string; target: string }
+  | { type: 'redo'; id: string; target: string };
+
+/** 取り消せる操作か。レイヤーの追加・削除・名前と合成方法の変更は取り消せない */
+export function isUndoable({ type }: Op): boolean {
+  return !['add', 'remove', 'property', 'undo', 'redo'].includes(type);
+}
+
 export function clampX(x: number): number {
   return clampCoordinate(x, CANVAS_WIDTH);
 }
@@ -76,6 +86,11 @@ export function clampY(y: number): number {
 /** キャンバスの外へ出た線の向きを保つため、外側にも1枚分の余白を認める */
 function clampCoordinate(value: number, length: number): number {
   return Math.min(Math.max(value, -length), length * 2);
+}
+
+/** 1本の線の延べの長さ（ドット）の上限。最も太い筆でも、計算が1秒ほどで終わるようにする */
+export function maxStrokeLength(tool: number): number {
+  return tool === WATER ? 10_000 : 30_000;
 }
 
 /** 縦横の大きい方で数えた、2点の間のドット数 */
@@ -156,13 +171,14 @@ export function parseOp(value: unknown): Op | null {
   if (!isRecord(value) || !isId(value.id)) return null;
   const { type, id, layer, target, color, alpha, texture, x, y, tool } = value;
   if (type === 'clear' || type === 'add') return { type, id };
+  if (type === 'undo' || type === 'redo') return isId(target) ? { type, id, target } : null;
   if (!isId(layer)) return null;
 
   switch (type) {
     case 'stroke': {
       const { points } = value;
       const style = parseStrokeStyle(value);
-      if (!style || !isPoints(points, MAX_POINTS) || strokeLength(points) > MAX_STROKE_LENGTH) return null;
+      if (!style || !isPoints(points, MAX_POINTS) || strokeLength(points) > maxStrokeLength(style.tool)) return null;
       return { type, id, ...style, points };
     }
     case 'shape': {

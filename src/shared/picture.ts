@@ -15,7 +15,7 @@ import { rgb } from '../neo/surface.ts';
 import { createTextureStencil } from '../neo/texture.ts';
 import { FLIP_VERTICAL, OVAL, OVAL_OUTLINE, RECT_OUTLINE, ROTATE } from '../neo/tools.ts';
 import { CANVAS_HEIGHT, CANVAS_WIDTH, ERASE_TOOLS } from './op.ts';
-import type { LineStyle, Op } from './op.ts';
+import type { LineStyle, PictureOp } from './op.ts';
 
 const INITIAL_LAYERS = 2;
 const FULL: Rect = { left: 0, top: 0, right: CANVAS_WIDTH, bottom: CANVAS_HEIGHT };
@@ -84,7 +84,7 @@ export class Picture {
   }
 
   /** 操作を適用する。対象のレイヤーが先に削除されていれば何もしない */
-  apply(op: Op): void {
+  apply(op: PictureOp): void {
     if (op.type === 'add') {
       this.state = addLayer(this.state, op.id);
       return;
@@ -164,7 +164,7 @@ export class Picture {
     this.state = { ...this.state, layers: this.state.layers.map((info) => (info.id === layer ? { ...info, ...change } : info)) };
   }
 
-  #shape({ layer, tool, draw, color, alpha, size, mask, texture, rect }: Extract<Op, { type: 'shape' }>): void {
+  #shape({ layer, tool, draw, color, alpha, size, mask, texture, rect }: Extract<PictureOp, { type: 'shape' }>): void {
     if (alpha === 0) return;
     const data = this.pixelsOf(layer);
     // 楕円は範囲に収まる楕円（線楕円はサイズ分内側までの輪郭）、線四角は外周から内側へサイズ+1ドットの枠
@@ -185,7 +185,7 @@ export class Picture {
     }
   }
 
-  #flood(op: Extract<Op, { type: 'flood' | 'replace' }>): void {
+  #flood(op: Extract<PictureOp, { type: 'flood' | 'replace' }>): void {
     const data = this.pixelsOf(op.layer);
     const region = findFloodRegion(this.#words(data), CANVAS_WIDTH, CANVAS_HEIGHT, op.x, op.y).spans;
     const area: SpanVisitor = (visit) => {
@@ -207,7 +207,7 @@ export class Picture {
     });
   }
 
-  #text({ layer, color, alpha, mask, texture, rect, runs }: Extract<Op, { type: 'text' }>): void {
+  #text({ layer, color, alpha, mask, texture, rect, runs }: Extract<PictureOp, { type: 'text' }>): void {
     if (alpha === 0) return;
     const data = this.pixelsOf(layer);
     const locked = lockedPixels(data, mask, stencil(texture));
@@ -258,7 +258,7 @@ export class Picture {
     }
   }
 
-  #copy({ layer, target, rect, x, y }: Extract<Op, { type: 'copy' }>): void {
+  #copy({ layer, target, rect, x, y }: Extract<PictureOp, { type: 'copy' }>): void {
     const w = rect.right - rect.left;
     const image = cutPixels(this.pixelsOf(layer), CANVAS_WIDTH, rect);
     const data = this.pixelsOf(target);

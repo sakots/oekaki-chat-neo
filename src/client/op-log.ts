@@ -14,7 +14,7 @@ export class OpLog {
   }
 
   /** 入室時の履歴に合わせる。履歴にない自分の操作は、送り直せるように残す */
-  reset(seq: number, history: readonly Op[]): void {
+  reset(seq: number, history: readonly { id: string }[]): void {
     this.#seq = seq;
     const confirmed = new Set(history.map(({ id }) => id));
     this.#pending = this.#pending.filter(({ id }) => !confirmed.has(id));
@@ -28,11 +28,9 @@ export class OpLog {
     return true;
   }
 
-  /** 確定を待つ操作から外す。待っていなければ false を返す */
-  settle(id: string): boolean {
+  /** 確定を待つ操作から外す */
+  settle(id: string): void {
     const index = this.#pending.findIndex((op) => op.id === id);
-    if (index < 0) return false;
-    this.#pending.splice(index, 1);
-    return true;
+    if (index >= 0) this.#pending.splice(index, 1);
   }
 }

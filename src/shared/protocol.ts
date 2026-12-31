@@ -1,5 +1,5 @@
 import { isId, isPoints, isRecord, parseOp, parseStrokeStyle } from './op.ts';
-import type { LineStyle, Op } from './op.ts';
+import type { LineStyle, Op, PictureOp } from './op.ts';
 import type { LayerState } from './picture.ts';
 
 export const MAX_NAME_LENGTH = 20;
@@ -7,6 +7,8 @@ export const MAX_CHAT_LENGTH = 500;
 export const MAX_MEMBERS = 30;
 /** 途中の線を1回に送る点の数 */
 export const MAX_LIVE_POINTS = 256;
+/** サーバーと全員が、焼き込まずに持つ操作の数。これより古い操作は取り消せない */
+export const WINDOW = 400;
 export const HEARTBEAT_INTERVAL = 10_000;
 
 export interface ChatMessage {
@@ -34,15 +36,25 @@ export interface BakedPicture {
   pixels: string;
 }
 
+/** 入室時に渡す直近の操作 */
+export interface HistoryEntry {
+  op: PictureOp;
+  /** 取り消されていないか */
+  active: boolean;
+  /** 受け取る人の操作か */
+  mine: boolean;
+}
+
 export type ClientMessage =
-  | { type: 'join'; room: string; name: string }
+  /** `session` は、入り直しても自分の操作を取り消せるようにする合言葉。他の人には送らない */
+  | { type: 'join'; room: string; name: string; session: string }
   | { type: 'op'; op: Op }
   | LiveMessage
   | { type: 'chat'; id: string; text: string };
 
 export type ServerMessage =
-  /** `baked` に `ops` を順に適用すると今の絵になる。`seq` は最後の操作の連番 */
-  | { type: 'welcome'; seq: number; baked: BakedPicture | null; ops: Op[]; chats: ChatMessage[] }
+  /** `baked` に `entries` の有効な操作を順に適用すると今の絵になる。`seq` は最後の操作の連番 */
+  | { type: 'welcome'; seq: number; baked: BakedPicture | null; entries: HistoryEntry[]; chats: ChatMessage[] }
   | { type: 'op'; seq: number; op: Op }
   | LiveMessage
   /** 途中の線が、確定せずに終わった */
@@ -77,7 +89,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   switch (value.type) {
     case 'join': {
       const name = parseText(value.name, MAX_NAME_LENGTH);
-      return isRoomId(value.room) && name !== null ? { type: 'join', room: value.room, name } : null;
+      const { room, session } = value;
+      return isRoomId(room) && name !== null && isId(session) ? { type: 'join', room, name, session } : null;
     }
     case 'op': {
       const op = parseOp(value.op);

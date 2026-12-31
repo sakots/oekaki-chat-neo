@@ -1,6 +1,6 @@
 {
   "name": "oekaki-chat-neo",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "サーバーを立ててURLを共有し、同じ絵を描きながら話せるお絵かきチャット",
   "type": "module",
