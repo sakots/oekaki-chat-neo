@@ -7,6 +7,7 @@ import { setUpChat } from './chat.ts';
 import { Connection } from './connection.ts';
 import { element } from './dom.ts';
 import { randomId } from './id.ts';
+import { setUpLobby } from './lobby.ts';
 import { missing, setUpMembers } from './members.ts';
 import { setUpPeople } from './people.ts';
 
@@ -24,11 +25,6 @@ const roomId = location.pathname.slice('/room/'.length);
 if (isRoomId(roomId)) setUpRoom(roomId);
 else if (location.pathname === '/admin') setUpAdmin();
 else setUpLobby();
-
-function setUpLobby(): void {
-  element('lobby').hidden = false;
-  element('create-room').onclick = () => location.assign(`/room/${randomId()}`);
-}
 
 function setUpRoom(room: string): void {
   const entry = element('entry');

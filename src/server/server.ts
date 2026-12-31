@@ -4,7 +4,7 @@ import * as http from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import { HEARTBEAT_INTERVAL, MAX_MEMBERS, isRoomId, parseClientMessage } from '../shared/protocol.ts';
 import type { Op } from '../shared/op.ts';
-import type { ClientMessage, LiveMessage, ServerMessage } from '../shared/protocol.ts';
+import type { ClientMessage, ListedRoom, LiveMessage, ServerMessage } from '../shared/protocol.ts';
 import { createBaker } from './baker.ts';
 import type { Bake } from './baker.ts';
 import { costOf } from './cost.ts';
@@ -85,8 +85,10 @@ export function createServer(clientDir: URL, change: Partial<Options> = {}): htt
   const options = { ...DEFAULTS, ...change };
   const visitors = new Visitors(options.maxConnections, options.maxConnectionsPerAddress);
   const entered = new WeakMap<http.IncomingMessage, Visitor>();
+  const rooms = new Map<string, Room>();
   const server = http.createServer((request, response) => {
-    void serveFile(clientDir, request, response);
+    if (request.url === '/rooms') sendRooms(rooms, response);
+    else void serveFile(clientDir, request, response);
   });
   const sockets = new WebSocketServer({
     server,
@@ -102,7 +104,6 @@ export function createServer(clientDir: URL, change: Partial<Options> = {}): htt
       respond(true);
     },
   });
-  const rooms = new Map<string, Room>();
   const baker = createBaker();
   const isBusy = () => [...sockets.clients].reduce((sum, { bufferedAmount }) => sum + bufferedAmount, 0) > MAX_TOTAL_BUFFERED;
   const shared: Shared = { options, visitors, rooms, members: new Set(), reports: new Reports(), bake: baker.bake, isBusy };
@@ -345,6 +346,12 @@ function isSameText(a: string, b: string): boolean {
 /** 別のサイトのページから、手元のサーバーへ接続されるのを防ぐ。ブラウザ以外は Origin を送らない */
 function isSameOrigin({ headers: { origin, host } }: http.IncomingMessage): boolean {
   return origin === undefined || URL.parse(origin)?.host === host;
+}
+
+function sendRooms(rooms: ReadonlyMap<string, Room>, response: http.ServerResponse): void {
+  const list: ListedRoom[] = [...rooms].map(([id, { memberCount }]) => ({ id, members: memberCount }));
+  list.sort((a, b) => b.members - a.members);
+  response.writeHead(200, { ...HEADERS, 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(list));
 }
 
 async function serveFile(clientDir: URL, request: http.IncomingMessage, response: http.ServerResponse): Promise<void> {

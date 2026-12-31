@@ -1,7 +1,7 @@
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
 import { adminPassword } from './admin-password.ts';
 import { Connection } from './connection.ts';
-import { element } from './dom.ts';
+import { element, fill, roomLink } from './dom.ts';
 import { randomId } from './id.ts';
 
 const REFRESH_INTERVAL = 3000;
@@ -74,12 +74,6 @@ export function setUpAdmin(): void {
   if (passwordInput.value !== '') connect();
 }
 
-function fill(id: string, empty: string, rows: readonly HTMLElement[]): void {
-  const none = document.createElement('li');
-  none.textContent = empty;
-  element(id).replaceChildren(...(rows.length > 0 ? rows : [none]));
-}
-
 function row(content: readonly (Node | string)[], action: string, onClick: () => void): HTMLLIElement {
   const item = document.createElement('li');
   const text = document.createElement('span');
@@ -90,11 +84,4 @@ function row(content: readonly (Node | string)[], action: string, onClick: () =>
   button.onclick = onClick;
   item.append(text, button);
   return item;
-}
-
-function roomLink(id: string): HTMLAnchorElement {
-  const link = document.createElement('a');
-  link.href = `/room/${id}`;
-  link.textContent = id;
-  return link;
 }

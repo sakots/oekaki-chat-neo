@@ -41,10 +41,14 @@ export interface PersonInfo extends MemberInfo {
   drewAt: number;
 }
 
-/** 管理画面に出す部屋 */
-export interface RoomInfo {
+/** トップページの一覧に出す部屋。誰でも読める */
+export interface ListedRoom {
   id: string;
   members: number;
+}
+
+/** 管理画面に出す部屋 */
+export interface RoomInfo extends ListedRoom {
   /** これまでの操作の数 */
   ops: number;
   chats: number;

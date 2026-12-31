@@ -356,6 +356,16 @@ test('レイヤーの枚数を1〜10枚に保つ', () => {
   assert.ok(room.submit({ type: 'remove', id: 'last', layer: 'l7' }, 1));
 });
 
+test('部屋の一覧は、IDと人数だけを、人数の多い順に返す', async () => {
+  const to = await listen({});
+  const list = async () => (await fetch(`http://127.0.0.1:${to}/rooms`)).json();
+  assert.deepEqual(await list(), []);
+  await join('one', 'n', 's', { to });
+  await join('two', 'n', 'a', { to });
+  await join('two', 'n', 'b', { to });
+  assert.deepEqual(await list(), [{ id: 'two', members: 2 }, { id: 'one', members: 1 }]);
+});
+
 test('部屋のURLで画面を返し、知らないURLは404にする', async () => {
   const status = async (path: string) => (await fetch(`http://127.0.0.1:${port}${path}`)).status;
   assert.equal(await status('/'), 200);
