@@ -10,7 +10,7 @@ export function setUpMembers() {
   // 狭い画面では会話の欄が低いので、閉じて人数だけを見せる
   panel.open = !matchMedia('(max-width: 760px)').matches;
 
-  return (members: readonly MemberInfo[], you: number): void => {
+  return function show(members: readonly MemberInfo[], you: number): void {
     count.textContent = `${members.length}人`;
     list.replaceChildren(...members.map((member) => {
       const item = document.createElement('li');
@@ -21,4 +21,9 @@ export function setUpMembers() {
       return item;
     }));
   };
+}
+
+/** `before` にいて `after` にいない人 */
+export function missing(before: readonly MemberInfo[], after: readonly MemberInfo[]): MemberInfo[] {
+  return before.filter(({ by }) => !after.some((member) => member.by === by));
 }

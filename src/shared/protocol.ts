@@ -127,7 +127,9 @@ export type ServerMessage =
   /** 途中の線が、確定せずに終わった */
   | { type: 'cancel'; id: string }
   | { type: 'chat'; chat: ChatMessage }
-  | { type: 'chatRemoved'; ids: string[] }
+  | { type: 'chatRemoved'; id: string }
+  /** 1人の発言をすべて消した。絵は `undo` の操作で消す */
+  | { type: 'erased'; by: number }
   | { type: 'people'; people: PersonInfo[] }
   | { type: 'overview'; rooms: RoomInfo[]; bans: BanInfo[]; reports: Report[] }
   /** 画面に少しの間だけ出す知らせ */

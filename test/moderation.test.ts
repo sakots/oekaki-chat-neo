@@ -71,14 +71,29 @@ test('絵と発言も消すと、その人の分だけが消え、後から入�
   friend.send({ type: 'chat', id: 'fc', text: 'こんにちは' });
   await admin.until(() => admin.ops().length === 4 && admin.chats().length === 2);
   admin.send({ type: 'ban', by: admin.chats().find(({ id }) => id === 'tc')!.by, erase: true });
-  await friend.until(() => friend.of('chatRemoved').length === 1);
+  await friend.until(() => friend.of('erased').length === 1);
 
-  assert.deepEqual(friend.of('chatRemoved')[0]!.ids, ['tc']);
+  assert.equal(friend.of('erased')[0]!.by, 1);
+  // 画面では、退室の知らせも一緒に消える
+  const order = friend.received.map(({ type }) => type);
+  assert.ok(order.lastIndexOf('members') < order.indexOf('erased'));
   const undone = friend.ops().flatMap((op) => (op.type === 'undo' ? [op.target] : []));
   assert.deepEqual(undone, ['t-3', 't-2', 't-1']);
   const [late] = (await join('r', 'n', 's', { to })).of('welcome');
   assert.deepEqual(late!.entries.filter(({ active }) => active).map(({ op }) => op.id), ['f-1']);
   assert.deepEqual(late!.chats.map(({ id }) => id), ['fc']);
+});
+
+test('発言を1つ消すと、全員に伝わり、後から入室した人にも出ない', async () => {
+  const { to, admin } = await open();
+  const guest = await join('r', '客', 'guest', { to });
+  guest.send({ type: 'chat', id: 'c-1', text: '1' });
+  guest.send({ type: 'chat', id: 'c-2', text: '2' });
+  await admin.until(() => admin.chats().length === 2);
+  admin.send({ type: 'removeChat', id: 'c-1' });
+  await guest.until(() => guest.of('chatRemoved').length === 1);
+  assert.equal(guest.of('chatRemoved')[0]!.id, 'c-1');
+  assert.deepEqual((await join('r', 'n', 's', { to })).chats().map(({ id }) => id), ['c-2']);
 });
 
 test('運営者と同じIPの人を追い出しても、運営者は入室でき、相手の接続だけが切れる', async () => {

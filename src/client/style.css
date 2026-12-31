@@ -280,6 +280,15 @@ aside {
   overflow-wrap: anywhere;
 }
 
+#chat-log .notice small {
+  margin-right: 6px;
+}
+
+#chat-log .notice {
+  font-size: 13px;
+  color: #5d6864;
+}
+
 #chat-log b {
   color: var(--accent);
 }

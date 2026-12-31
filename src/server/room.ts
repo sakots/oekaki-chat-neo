@@ -174,12 +174,9 @@ export class Room {
       .filter((person) => person.online || person.drawn > 0 || talked.has(person.by));
   }
 
-  removeChats(remove: (chat: ChatMessage) => boolean): void {
-    const removed = this.#chats.filter(remove);
-    if (removed.length === 0) return;
-    for (const chat of removed) this.#textLength -= chat.text.length * 2;
-    this.#chats = this.#chats.filter((chat) => !removed.includes(chat));
-    this.broadcast(JSON.stringify({ type: 'chatRemoved', ids: removed.map(({ id }) => id) } satisfies ServerMessage));
+  removeChat(id: string): void {
+    this.#dropChats((chat) => chat.id === id);
+    this.broadcast(JSON.stringify({ type: 'chatRemoved', id } satisfies ServerMessage));
   }
 
   /** 1人の、取り消せる操作とすべての発言を消す */
@@ -192,11 +189,20 @@ export class Room {
       const op: Op = { type: 'undo', id: `erase-${seq}`, target: entry.id };
       this.broadcast(JSON.stringify({ type: 'op', seq, op } satisfies ServerMessage));
     }
-    this.removeChats((chat) => chat.by === by);
+    this.#dropChats((chat) => chat.by === by);
+    this.broadcast(JSON.stringify({ type: 'erased', by } satisfies ServerMessage));
   }
 
   broadcast(data: string, except?: Send): void {
     for (const send of this.#members.keys()) if (send !== except) send(data);
+  }
+
+  #dropChats(isDropped: (chat: ChatMessage) => boolean): void {
+    this.#chats = this.#chats.filter((chat) => {
+      if (!isDropped(chat)) return true;
+      this.#textLength -= chat.text.length * 2;
+      return false;
+    });
   }
 
   #memberInfos(): MemberInfo[] {

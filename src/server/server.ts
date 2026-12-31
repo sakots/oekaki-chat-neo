@@ -303,7 +303,7 @@ function acceptConnection(shared: Shared, socket: WebSocket, visitor: Visitor): 
     else if (message?.type === 'admin' && !joined && !isAdmin) openAdmin(message.password);
     else if (message?.type === 'people' && joined?.admin) send(socket, { type: 'people', people: joined.room.people() });
     else if (message?.type === 'ban' && joined?.admin) ban(joined, message.by, message.erase);
-    else if (message?.type === 'removeChat' && joined?.admin) joined.room.removeChats(({ id }) => id === message.id);
+    else if (message?.type === 'removeChat' && joined?.admin) joined.room.removeChat(message.id);
     else if (message?.type === 'overview' && isAdmin) sendOverview();
     else if (message?.type === 'closeRoom' && isAdmin) {
       closeRoom(message.room);

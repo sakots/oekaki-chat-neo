@@ -1,5 +1,5 @@
 import { MAX_NAME_LENGTH, isRoomId } from '../shared/protocol.ts';
-import type { ServerMessage } from '../shared/protocol.ts';
+import type { MemberInfo, ServerMessage } from '../shared/protocol.ts';
 import { adminPassword } from './admin-password.ts';
 import { setUpAdmin } from './admin.ts';
 import { setUpBoard, unpackPicture } from './board.ts';
@@ -7,7 +7,7 @@ import { setUpChat } from './chat.ts';
 import { Connection } from './connection.ts';
 import { element } from './dom.ts';
 import { randomId } from './id.ts';
-import { setUpMembers } from './members.ts';
+import { missing, setUpMembers } from './members.ts';
 import { setUpPeople } from './people.ts';
 
 const NAME_KEY = 'oekaki-chat-neo:name';
@@ -53,6 +53,7 @@ function setUpRoom(room: string): void {
   let visits = 0;
   /** 部屋の中での自分の番号 */
   let you = 0;
+  let members: MemberInfo[] = [];
   const board = setUpBoard((message) => connection?.send(message), nextId);
   const showMembers = setUpMembers();
   const people = setUpPeople((message) => connection?.send(message));
@@ -71,7 +72,8 @@ function setUpRoom(room: string): void {
         if (message.admin) adminPassword.keep(passwordInput.value);
         chat.restore(message.chats, message.admin);
         you = message.you;
-        showMembers(message.members, you);
+        members = message.members;
+        showMembers(members, you);
         people.enable(message.admin);
         reportButton.hidden = !message.moderated || message.admin;
         status.textContent = '';
@@ -90,10 +92,16 @@ function setUpRoom(room: string): void {
         chat.append([message.chat]);
         break;
       case 'chatRemoved':
-        chat.remove(message.ids);
+        chat.remove(message.id);
+        break;
+      case 'erased':
+        chat.erase(message.by);
         break;
       case 'members':
-        showMembers(message.members, you);
+        for (const member of missing(members, message.members)) chat.notify(member, 'が退室しました');
+        for (const member of missing(message.members, members)) chat.notify(member, 'が入室しました');
+        members = message.members;
+        showMembers(members, you);
         break;
       case 'people':
         people.show(message.people);
@@ -107,6 +115,7 @@ function setUpRoom(room: string): void {
         if (message.reason !== '') showNotice(message.reason);
         break;
       case 'refused':
+        connection = undefined;
         board.disable();
         chat.disable();
         roomView.hidden = true;
@@ -159,6 +168,12 @@ function setUpRoom(room: string): void {
       { type: 'join', room, name, session: sessionOf(room), password: passwordInput.value }, receive, disconnected,
     );
   };
+
+  // ブラウザは離れたページを「戻る」用に残し、接続も続くことがあるので、自分で閉じる
+  addEventListener('pagehide', () => connection?.close());
+  addEventListener('pageshow', ({ persisted }) => {
+    if (persisted) connection?.reconnect();
+  });
 
   reportButton.onclick = () => reportDialog.showModal();
   element<HTMLFormElement>('report-form').onsubmit = (event) => {

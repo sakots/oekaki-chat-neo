@@ -14,15 +14,19 @@ export function setUpChat(send: (message: ClientMessage) => void, nextId: () => 
   let isAdmin = false;
 
   function append(chats: readonly ChatMessage[]): void {
-    // 過去の会話を読んでいる間は、位置を動かさない
-    const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
-    for (const chat of chats) {
+    addItems(chats.map((chat) => {
       pending.delete(chat.id);
       const item = renderChat(chat);
       if (isAdmin) item.append(removeButton(chat));
       items.set(chat.id, item);
-      list.append(item);
-    }
+      return item;
+    }));
+  }
+
+  function addItems(added: readonly HTMLLIElement[]): void {
+    // 過去の会話を読んでいる間は、位置を動かさない
+    const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+    list.append(...added);
     if (atBottom) list.scrollTop = list.scrollHeight;
   }
 
@@ -62,11 +66,20 @@ export function setUpChat(send: (message: ClientMessage) => void, nextId: () => 
       button.disabled = false;
     },
     append,
-    remove(ids: readonly string[]): void {
-      for (const id of ids) {
-        items.get(id)?.remove();
-        items.delete(id);
-      }
+    /** 入退室の知らせを出す */
+    notify(member: MemberInfo, text: string): void {
+      const item = createItem(member, Date.now());
+      item.className = 'notice';
+      item.querySelector('time')!.before(text);
+      addItems([item]);
+    },
+    remove(id: string): void {
+      items.get(id)?.remove();
+      items.delete(id);
+    },
+    /** 1人の発言と、入退室の知らせを消す */
+    erase(by: number): void {
+      for (const item of list.querySelectorAll(`[data-by="${by}"]`)) item.remove();
     },
     reject(id: string): void {
       const message = pending.get(id);
@@ -92,16 +105,23 @@ export function numberOf({ by, admin }: Pick<MemberInfo, 'by' | 'admin'>): HTMLE
 }
 
 function renderChat(chat: ChatMessage): HTMLLIElement {
-  const { name, text, at } = chat;
-  const item = document.createElement('li');
-  const author = document.createElement('b');
-  const time = document.createElement('time');
+  const item = createItem(chat, chat.at);
   const body = document.createElement('p');
+  body.textContent = chat.text;
+  item.append(body);
+  return item;
+}
+
+/** 名前と時刻だけの行 */
+function createItem(member: MemberInfo, at: number): HTMLLIElement {
+  const item = document.createElement('li');
+  const name = document.createElement('b');
+  const time = document.createElement('time');
   const date = new Date(at);
-  author.textContent = name;
+  item.dataset.by = String(member.by);
+  name.textContent = member.name;
   time.dateTime = date.toISOString();
   time.textContent = date.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
-  body.textContent = text;
-  item.append(author, numberOf(chat), time, body);
+  item.append(name, numberOf(member), time);
   return item;
 }
