@@ -9,6 +9,7 @@ import { createBaker } from './baker.ts';
 import type { Bake } from './baker.ts';
 import { costOf } from './cost.ts';
 import { RateLimit } from './rate-limit.ts';
+import { Reports } from './reports.ts';
 import { Room } from './room.ts';
 import type { Send } from './room.ts';
 import { Visitors, addressOf } from './visitors.ts';
@@ -59,6 +60,7 @@ const HEADERS = {
 
 /** 入室している接続 */
 interface Member {
+  id: string;
   room: Room;
   author: number;
   address: string;
@@ -73,6 +75,7 @@ interface Shared {
   visitors: Visitors;
   rooms: Map<string, Room>;
   members: Set<Member>;
+  reports: Reports;
   bake: Bake;
   /** 送信待ちが多すぎるか */
   isBusy: () => boolean;
@@ -102,7 +105,7 @@ export function createServer(clientDir: URL, change: Partial<Options> = {}): htt
   const rooms = new Map<string, Room>();
   const baker = createBaker();
   const isBusy = () => [...sockets.clients].reduce((sum, { bufferedAmount }) => sum + bufferedAmount, 0) > MAX_TOTAL_BUFFERED;
-  const shared: Shared = { options, visitors, rooms, members: new Set(), bake: baker.bake, isBusy };
+  const shared: Shared = { options, visitors, rooms, members: new Set(), reports: new Reports(), bake: baker.bake, isBusy };
   const responding = new WeakSet<WebSocket>();
 
   sockets.on('connection', (socket, request) => {
@@ -131,13 +134,15 @@ export function createServer(clientDir: URL, change: Partial<Options> = {}): htt
 }
 
 function acceptConnection(shared: Shared, socket: WebSocket, visitor: Visitor): void {
-  const { options, visitors, rooms, members, bake, isBusy } = shared;
+  const { options, visitors, rooms, members, reports, bake, isBusy } = shared;
   const { address } = visitor;
   const joinTimer = setTimeout(() => socket.terminate(), options.joinTimeout);
   const opLimit = new RateLimit(10, 120);
   const liveLimit = new RateLimit(60, 600);
   const chatLimit = new RateLimit(1, 10);
   let joined: Member | undefined;
+  /** 運営者と確かめたか */
+  let isAdmin = false;
   /** 中継している途中の線 */
   let liveId: string | undefined;
 
@@ -166,11 +171,41 @@ function acceptConnection(shared: Shared, socket: WebSocket, visitor: Visitor): 
     socket.close(1008);
   };
 
+  /** 運営者か確かめる。違えば接続を断る */
+  const logIn = (password: string): boolean => {
+    isAdmin = options.adminPassword !== undefined && isSameText(password, options.adminPassword);
+    if (!isAdmin) refuse('合言葉が違います。', true);
+    return isAdmin;
+  };
+
+  const openAdmin = (password: string) => {
+    clearTimeout(joinTimer);
+    if (!visitor.joins.take()) return refuse('続けて試しすぎています。少し待ってからやり直してください。');
+    if (logIn(password)) sendOverview();
+  };
+
+  const sendOverview = () => {
+    const infos = [...rooms].map(([id, room]) => ({ id, ...room.info }));
+    send(socket, { type: 'overview', rooms: infos, bans: visitors.bans, reports: [...reports.all] });
+  };
+
+  const closeRoom = (id: string) => {
+    const room = rooms.get(id);
+    if (!room) return;
+    rooms.delete(id);
+    for (const member of [...members]) if (member.room === room) member.expel('運営者がこの部屋を削除しました。');
+  };
+
+  const report = ({ id, room, author }: Member, text: string) => {
+    if (!visitor.reports.take()) return send(socket, { type: 'notice', text: '続けて通報しすぎています。少し待ってから送ってください。' });
+    reports.add({ room: id, name: room.person(author)!.name, by: author, text });
+    send(socket, { type: 'notice', text: '運営者に通報しました。' });
+  };
+
   const join = ({ room: id, name, session, password }: Extract<ClientMessage, { type: 'join' }>) => {
     clearTimeout(joinTimer);
     if (!visitor.joins.take()) return refuse('続けて入室しすぎています。少し待ってから入室してください。');
-    const isAdmin = options.adminPassword !== undefined && isSameText(password, options.adminPassword);
-    if (options.adminPassword !== undefined && password !== '' && !isAdmin) return refuse('合言葉が違います。', true);
+    if (options.adminPassword !== undefined && password !== '' && !logIn(password)) return;
     if (visitors.isBanned(address) && !isAdmin) return refuse('運営者の判断により、入室できません。');
     if (isBusy()) return refuse('サーバーが混み合っています。少し待ってから入室してください。');
     let room = rooms.get(id);
@@ -185,8 +220,8 @@ function acceptConnection(shared: Shared, socket: WebSocket, visitor: Visitor): 
       rooms.set(id, room);
     }
     if (room.memberCount >= MAX_MEMBERS && !isAdmin) return refuse('この部屋は満員です。');
-    const author = room.join({ session, name, address, admin: isAdmin }, deliver, welcome);
-    joined = { room, author, address, admin: isAdmin, expel };
+    const author = room.join({ session, name, address, admin: isAdmin }, deliver, welcome, options.adminPassword !== undefined);
+    joined = { id, room, author, address, admin: isAdmin, expel };
     members.add(joined);
   };
 
@@ -219,14 +254,13 @@ function acceptConnection(shared: Shared, socket: WebSocket, visitor: Visitor): 
 
   const leave = () => {
     if (!joined) return;
-    const { room } = joined;
+    const { id, room } = joined;
     members.delete(joined);
     joined = undefined;
     room.leave(deliver);
     cancelLive(room);
-    for (const [id, other] of rooms) {
-      if (other === room && room.isDisposable(options.roomLifetime, unusedLifetime(options))) rooms.delete(id);
-    }
+    // 運営者が削除した後に、同じIDで作り直された部屋は消さない
+    if (rooms.get(id) === room && room.isDisposable(options.roomLifetime, unusedLifetime(options))) rooms.delete(id);
   };
 
   const expel = (reason: string) => {
@@ -234,12 +268,12 @@ function acceptConnection(shared: Shared, socket: WebSocket, visitor: Visitor): 
     leave();
   };
 
-  const ban = (room: Room, by: number, erase: boolean) => {
+  const ban = ({ id, room }: Member, by: number, erase: boolean) => {
     const person = room.person(by);
     if (!person || person.admin) return send(socket, { type: 'notice', text: 'この人は追い出せません。' });
     // 運営者自身が入れなくならないように、同じIPの人は、その接続だけを切る
     const isNear = person.address === address;
-    if (!isNear) visitors.ban(person.address);
+    if (!isNear) visitors.ban(person.address, person.name, id);
     for (const member of [...members]) {
       const isTarget = isNear ? member.room === room && member.author === by : member.address === person.address;
       if (isTarget && !member.admin) member.expel('運営者の判断により、退室になりました。');
@@ -260,14 +294,26 @@ function acceptConnection(shared: Shared, socket: WebSocket, visitor: Visitor): 
     // close() の後も、相手が応じるまでは届く
     if (socket.readyState !== WebSocket.OPEN) return;
     const message = isBinary ? null : parseClientMessage(String(data));
-    if (message?.type === 'join' && !joined) join(message);
+    if (message?.type === 'join' && !joined && !isAdmin) join(message);
     else if (message?.type === 'op' && joined) submit(joined, message.op);
     else if (message?.type === 'live' && joined) relayLive(joined.room, message);
     else if (message?.type === 'chat' && joined) chat(joined, message);
+    else if (message?.type === 'report' && joined && options.adminPassword !== undefined) report(joined, message.text);
+    else if (message?.type === 'admin' && !joined && !isAdmin) openAdmin(message.password);
     else if (message?.type === 'people' && joined?.admin) send(socket, { type: 'people', people: joined.room.people() });
-    else if (message?.type === 'ban' && joined?.admin) ban(joined.room, message.by, message.erase);
+    else if (message?.type === 'ban' && joined?.admin) ban(joined, message.by, message.erase);
     else if (message?.type === 'removeChat' && joined?.admin) joined.room.removeChats(({ id }) => id === message.id);
-    else refuse('通信の内容が正しくありません。ページを再読み込みしてください。');
+    else if (message?.type === 'overview' && isAdmin) sendOverview();
+    else if (message?.type === 'closeRoom' && isAdmin) {
+      closeRoom(message.room);
+      sendOverview();
+    } else if (message?.type === 'unban' && isAdmin) {
+      visitors.unban(message.address);
+      sendOverview();
+    } else if (message?.type === 'dismissReport' && isAdmin) {
+      reports.dismiss(message.id);
+      sendOverview();
+    } else refuse('通信の内容が正しくありません。ページを再読み込みしてください。');
   });
   // 大きすぎる受信などの後始末は close で行う。未処理の error でサーバーを止めない
   socket.on('error', () => {});
@@ -299,7 +345,7 @@ function isSameOrigin({ headers: { origin, host } }: http.IncomingMessage): bool
 
 async function serveFile(clientDir: URL, request: http.IncomingMessage, response: http.ServerResponse): Promise<void> {
   const path = request.url?.split('?')[0] ?? '/';
-  const isPage = path === '/' || (path.startsWith('/room/') && isRoomId(path.slice('/room/'.length)));
+  const isPage = path === '/' || path === '/admin' || (path.startsWith('/room/') && isRoomId(path.slice('/room/'.length)));
   const type = isPage ? 'text/html; charset=utf-8' : ASSETS[path];
   if (type === undefined) {
     response.writeHead(404, HEADERS).end();

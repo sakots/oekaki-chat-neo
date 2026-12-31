@@ -1,5 +1,6 @@
 import type { IncomingMessage } from 'node:http';
 import { isIPv6 } from 'node:net';
+import type { BanInfo } from '../shared/protocol.ts';
 import { RateLimit } from './rate-limit.ts';
 
 /** 追い出した人のIPからの入室を断る時間（ミリ秒） */
@@ -12,6 +13,8 @@ export class Visitor {
   readonly joins = new RateLimit(0.5, 20);
   /** 描画の計算時間（ミリ秒） */
   readonly work = new RateLimit(500, 10_000);
+  /** 通報。1分に1つずつ回復する */
+  readonly reports = new RateLimit(1 / 60, 3);
   /** 部屋の作成。10分に1つずつ回復する */
   readonly creations = new RateLimit(1 / 600, 5);
 
@@ -20,7 +23,7 @@ export class Visitor {
   }
 
   get isForgettable(): boolean {
-    return this.connections === 0 && this.joins.isFull && this.work.isFull && this.creations.isFull;
+    return this.connections === 0 && this.joins.isFull && this.work.isFull && this.reports.isFull && this.creations.isFull;
   }
 }
 
@@ -29,8 +32,8 @@ export class Visitors {
   readonly #visitors = new Map<string, Visitor>();
   readonly #maxConnections: number;
   readonly #maxPerAddress: number;
-  /** 入室を断るIPと、終わる時刻（UNIX時間、ミリ秒） */
-  readonly #bans = new Map<string, number>();
+  /** 入室を断るIP */
+  readonly #bans = new Map<string, BanInfo>();
   #connections = 0;
 
   constructor(maxConnections: number, maxPerAddress: number) {
@@ -53,12 +56,20 @@ export class Visitors {
     visitor.connections--;
   }
 
-  ban(address: string): void {
-    this.#bans.set(address, Date.now() + BAN_DURATION);
+  get bans(): BanInfo[] {
+    return [...this.#bans.values()];
+  }
+
+  ban(address: string, name: string, room: string): void {
+    this.#bans.set(address, { address, name, room, until: Date.now() + BAN_DURATION });
+  }
+
+  unban(address: string): void {
+    this.#bans.delete(address);
   }
 
   isBanned(address: string): boolean {
-    return (this.#bans.get(address) ?? 0) > Date.now();
+    return (this.#bans.get(address)?.until ?? 0) > Date.now();
   }
 
   /** 覚えておく必要がなくなった接続元を忘れる */

@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
-import { join, listen } from './client.ts';
+import type { ServerMessage } from '../src/shared/protocol.ts';
+import { Client, join, listen } from './client.ts';
+
+type Overview = Extract<ServerMessage, { type: 'overview' }>;
 
 const adminPassword = 'correct horse battery';
 const from = (address: string) => ({ 'x-test-address': address });
@@ -10,6 +13,14 @@ async function open() {
   const to = await listen({ adminPassword });
   const admin = await join('r', '運営', 'admin', { to, password: adminPassword });
   return { to, admin };
+}
+
+async function admit(to: number, password: string) {
+  const page = new Client({}, to);
+  await once(page.socket, 'open');
+  page.send({ type: 'admin', password });
+  await page.until(() => page.received.length > 0);
+  return page;
 }
 
 test('運営者でない人の管理の操作は受理せず、接続を閉じる', async () => {
@@ -96,4 +107,52 @@ test('運営者は、追い出せず、満員の部屋にも入れて、発言�
 test('違う合言葉では、ある部屋にも入れない', async () => {
   const { to } = await open();
   assert.equal((await join('r', 'n', 's', { to, password: 'wrong' })).of('refused')[0]?.needsPassword, true);
+});
+
+test('通報が管理画面に届き、部屋の削除で全員が出され、入室禁止を解除できる', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const { to, admin } = await open();
+  const guest = await join('r', '客', 'guest', { to });
+  const troll = await join('r', '荒らし', 'troll', { to, headers: from('bad') });
+  guest.send({ type: 'report', text: '荒らしがいます' });
+  await guest.until(() => guest.of('notice').length === 1);
+  admin.send({ type: 'ban', by: 2, erase: false });
+  await once(troll.socket, 'close', { signal: AbortSignal.timeout(5000) });
+
+  const page = await admit(to, adminPassword);
+  const [{ rooms, bans, reports }] = page.of('overview') as [Overview];
+  assert.deepEqual(rooms.map(({ id, members }) => [id, members]), [['r', 2]]);
+  assert.deepEqual(bans.map(({ address, name, room }) => [address, name, room]), [['bad', '荒らし', 'r']]);
+  assert.deepEqual(reports.map(({ room, name, by, text }) => [room, name, by, text]), [['r', '客', 1, '荒らしがいます']]);
+
+  page.send({ type: 'unban', address: 'bad' });
+  page.send({ type: 'dismissReport', id: reports[0]!.id });
+  await page.until(() => page.of('overview').length === 3);
+  assert.equal((await join('r', '反省', 'troll', { to, headers: from('bad') })).of('welcome').length, 1);
+
+  page.send({ type: 'closeRoom', room: 'r' });
+  await once(guest.socket, 'close', { signal: AbortSignal.timeout(5000) });
+  await page.until(() => page.of('overview').length === 4);
+  const last = page.of('overview')[3]!;
+  assert.deepEqual([last.rooms, last.bans, last.reports], [[], [], []]);
+  assert.equal((await join('r', '客', 'guest', { to })).of('refused').length, 1);
+});
+
+test('続けて送りすぎた通報は断る', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const { to } = await open();
+  const guest = await join('r', '客', 'guest', { to });
+  for (let i = 0; i < 4; i++) guest.send({ type: 'report', text: `${i}` });
+  await guest.until(() => guest.of('notice').length === 4);
+  assert.equal(new Set(guest.of('notice').map(({ text }) => text)).size, 2);
+});
+
+test('合言葉が違うか、設定していなければ、管理画面を使えない', async () => {
+  const { to } = await open();
+  assert.equal((await admit(to, 'wrong')).of('refused').length, 1);
+  assert.equal((await admit(await listen({}), '')).of('refused').length, 1);
+  const guest = await join('r', 'n', 's', { to });
+  guest.send({ type: 'closeRoom', room: 'r' });
+  await once(guest.socket, 'close', { signal: AbortSignal.timeout(5000) });
+  assert.equal((await join('r', 'n', 's', { to })).of('welcome').length, 1);
 });

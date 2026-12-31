@@ -36,6 +36,34 @@ export interface PersonInfo {
   drewAt: number;
 }
 
+/** 管理画面に出す部屋 */
+export interface RoomInfo {
+  id: string;
+  members: number;
+  /** これまでの操作の数 */
+  ops: number;
+  chats: number;
+}
+
+export interface BanInfo {
+  address: string;
+  /** 追い出したときの表示名と部屋 */
+  name: string;
+  room: string;
+  /** 終わる時刻（UNIX時間、ミリ秒） */
+  until: number;
+}
+
+export interface Report {
+  id: number;
+  at: number;
+  room: string;
+  /** 通報した人の表示名と、部屋の中での番号 */
+  name: string;
+  by: number;
+  text: string;
+}
+
 /** 引いている途中の線の続き。`style` は最初の1回だけ付ける */
 export interface LiveMessage {
   type: 'live';
@@ -68,15 +96,22 @@ export type ClientMessage =
   | { type: 'op'; op: Op }
   | LiveMessage
   | { type: 'chat'; id: string; text: string }
+  | { type: 'report'; text: string }
+  /** 入室せずに、管理画面を使う */
+  | { type: 'admin'; password: string }
   /** ここから下は、運営者だけが送れる */
   | { type: 'people' }
   /** `erase` なら、その人の絵と発言も消す */
   | { type: 'ban'; by: number; erase: boolean }
-  | { type: 'removeChat'; id: string };
+  | { type: 'removeChat'; id: string }
+  | { type: 'overview' }
+  | { type: 'closeRoom'; room: string }
+  | { type: 'unban'; address: string }
+  | { type: 'dismissReport'; id: number };
 
 export type ServerMessage =
   /** `baked` に `entries` の有効な操作を順に適用すると今の絵になる。`seq` は最後の操作の連番 */
-  | { type: 'welcome'; seq: number; baked: BakedPicture | null; entries: HistoryEntry[]; chats: ChatMessage[]; admin: boolean }
+  | { type: 'welcome'; seq: number; baked: BakedPicture | null; entries: HistoryEntry[]; chats: ChatMessage[]; admin: boolean; moderated: boolean }
   | { type: 'op'; seq: number; op: Op }
   | LiveMessage
   /** 途中の線が、確定せずに終わった */
@@ -84,6 +119,7 @@ export type ServerMessage =
   | { type: 'chat'; chat: ChatMessage }
   | { type: 'chatRemoved'; ids: string[] }
   | { type: 'people'; people: PersonInfo[] }
+  | { type: 'overview'; rooms: RoomInfo[]; bans: BanInfo[]; reports: Report[] }
   /** 画面に少しの間だけ出す知らせ */
   | { type: 'notice'; text: string }
   /** 操作か発言を1つ断った。接続は続く */
@@ -94,6 +130,10 @@ export type ServerMessage =
 
 export function isRoomId(value: unknown): value is string {
   return typeof value === 'string' && /^[\w-]{1,64}$/.test(value);
+}
+
+function isPassword(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= MAX_PASSWORD_LENGTH;
 }
 
 function parseText(value: unknown, maxLength: number): string | null {
@@ -116,7 +156,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case 'join': {
       const name = parseText(value.name, MAX_NAME_LENGTH);
       const { room, session, password } = value;
-      if (typeof password !== 'string' || password.length > MAX_PASSWORD_LENGTH) return null;
+      if (!isPassword(password)) return null;
       return isRoomId(room) && name !== null && isId(session) ? { type: 'join', room, name, session, password } : null;
     }
     case 'op': {
@@ -142,6 +182,20 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     }
     case 'removeChat':
       return isId(value.id) ? { type: 'removeChat', id: value.id } : null;
+    case 'report': {
+      const text = parseText(value.text, MAX_CHAT_LENGTH);
+      return text === null ? null : { type: 'report', text };
+    }
+    case 'admin':
+      return isPassword(value.password) ? { type: 'admin', password: value.password } : null;
+    case 'overview':
+      return { type: 'overview' };
+    case 'closeRoom':
+      return isRoomId(value.room) ? { type: 'closeRoom', room: value.room } : null;
+    case 'unban':
+      return typeof value.address === 'string' ? { type: 'unban', address: value.address } : null;
+    case 'dismissReport':
+      return Number.isSafeInteger(value.id) ? { type: 'dismissReport', id: value.id as number } : null;
     default:
       return null;
   }

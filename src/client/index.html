@@ -15,6 +15,25 @@
     <button id="create-room" class="primary" type="button">部屋を作る</button>
   </main>
 
+  <main id="admin" class="card wide" hidden>
+    <h1>絵チャNEO 管理</h1>
+    <form id="admin-login">
+      <label for="admin-password">運営者の合言葉</label>
+      <input id="admin-password" type="password" autocomplete="current-password" maxlength="100" required>
+      <button class="primary" type="submit">開く</button>
+    </form>
+    <p id="admin-error" class="error" role="alert"></p>
+    <div id="admin-overview" hidden>
+      <button id="admin-create" class="primary" type="button">部屋を作る</button>
+      <h2>通報</h2>
+      <ul id="admin-reports"></ul>
+      <h2>部屋</h2>
+      <ul id="admin-rooms"></ul>
+      <h2>入室禁止</h2>
+      <ul id="admin-bans"></ul>
+    </div>
+  </main>
+
   <main id="entry" class="card" hidden>
     <h1>絵チャNEO</h1>
     <form id="entry-form">
@@ -35,6 +54,7 @@
       <div id="share">
         <label>部屋のURL <input id="room-url" readonly></label>
         <button id="copy-url" type="button">コピー</button>
+        <button id="open-report" type="button" hidden>通報</button>
         <span id="status" role="status"></span>
       </div>
     </main>
@@ -50,6 +70,15 @@
         <button type="submit">送信</button>
       </form>
     </aside>
+    <dialog id="report" aria-labelledby="report-title">
+      <form id="report-form" method="dialog">
+        <label id="report-title" for="report-text">運営者に通報する（500文字まで）</label>
+        <textarea id="report-text" rows="4" maxlength="500" placeholder="例: #3 の人が、他の人の絵を消しています"></textarea>
+        <p>部屋と、あなたの表示名と番号も伝わります。</p>
+        <button type="submit">やめる</button>
+        <button id="send-report" class="primary" type="submit">送る</button>
+      </form>
+    </dialog>
   </div>
 </body>
 </html>

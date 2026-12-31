@@ -4,9 +4,9 @@ import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
 const SILENCE_LIMIT = HEARTBEAT_INTERVAL * 2.5;
 const MAX_RETRY_DELAY = 5000;
 
-/** 部屋への接続。切れたら、断られるまで自動でつなぎ直す */
+/** サーバーへの接続。切れたら、断られるまで自動でつなぎ直す */
 export class Connection {
-  readonly #join: ClientMessage;
+  readonly #first: ClientMessage;
   readonly #onMessage: (message: ServerMessage) => void | Promise<void>;
   readonly #onDisconnect: () => void;
   #socket: WebSocket | undefined;
@@ -17,14 +17,12 @@ export class Connection {
   #handling = Promise.resolve();
 
   constructor(
-    room: string,
-    name: string,
-    session: string,
-    password: string,
+    /** つなぐたびに最初に送る、入室か管理画面の要求 */
+    first: ClientMessage,
     onMessage: (message: ServerMessage) => void | Promise<void>,
     onDisconnect: () => void,
   ) {
-    this.#join = { type: 'join', room, name, session, password };
+    this.#first = first;
     this.#onMessage = onMessage;
     this.#onDisconnect = onDisconnect;
     this.#connect();
@@ -56,7 +54,7 @@ export class Connection {
     this.#watchSilence();
     // 捨てた接続に残っていた受信や切断の通知は扱わない
     socket.onopen = () => {
-      if (socket === this.#socket) this.send(this.#join);
+      if (socket === this.#socket) this.send(this.#first);
     };
     socket.onclose = () => {
       if (socket === this.#socket) this.reconnect();
@@ -66,7 +64,7 @@ export class Connection {
       this.#handling = this.#handling.then(() => {
         if (socket !== this.#socket) return;
         const message = JSON.parse(data) as ServerMessage;
-        if (message.type === 'welcome') this.#retryDelay = 500;
+        if (message.type === 'welcome' || message.type === 'overview') this.#retryDelay = 500;
         if (message.type === 'refused') this.close();
         return this.#onMessage(message);
       });

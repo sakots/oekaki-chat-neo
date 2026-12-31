@@ -89,9 +89,57 @@ button:disabled {
 }
 
 #entry-form,
-#password-field {
+#password-field,
+#admin-login {
   display: grid;
   gap: 8px;
+}
+
+.wide {
+  width: min(760px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
+
+#admin h2 {
+  margin: 20px 0 4px;
+  font-size: 17px;
+}
+
+#admin ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#admin li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+#admin li button {
+  flex: none;
+}
+
+#admin a {
+  color: var(--accent);
+}
+
+#report {
+  width: min(420px, calc(100vw - 32px));
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+}
+
+#report textarea {
+  width: 100%;
+  font: inherit;
 }
 
 #room {

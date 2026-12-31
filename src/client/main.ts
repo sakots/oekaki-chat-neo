@@ -1,6 +1,7 @@
 import { MAX_NAME_LENGTH, isRoomId } from '../shared/protocol.ts';
 import type { ServerMessage } from '../shared/protocol.ts';
 import { adminPassword } from './admin-password.ts';
+import { setUpAdmin } from './admin.ts';
 import { setUpBoard, unpackPicture } from './board.ts';
 import { setUpChat } from './chat.ts';
 import { Connection } from './connection.ts';
@@ -20,6 +21,7 @@ function sessionOf(room: string): string {
 
 const roomId = location.pathname.slice('/room/'.length);
 if (isRoomId(roomId)) setUpRoom(roomId);
+else if (location.pathname === '/admin') setUpAdmin();
 else setUpLobby();
 
 function setUpLobby(): void {
@@ -36,6 +38,9 @@ function setUpRoom(room: string): void {
   const passwordInput = element<HTMLInputElement>('password');
   const roomView = element('room');
   const status = element('status');
+  const reportButton = element('open-report');
+  const reportDialog = element<HTMLDialogElement>('report');
+  const reportText = element<HTMLTextAreaElement>('report-text');
 
   const pageId = randomId();
   let messageCount = 0;
@@ -62,6 +67,7 @@ function setUpRoom(room: string): void {
         if (message.admin) adminPassword.keep(passwordInput.value);
         chat.restore(message.chats, message.admin);
         people.enable(message.admin);
+        reportButton.hidden = !message.moderated || message.admin;
         status.textContent = '';
         break;
       }
@@ -140,7 +146,17 @@ function setUpRoom(room: string): void {
     localStorage.setItem(NAME_KEY, name);
     entryError.textContent = '';
     enter.disabled = true;
-    connection = new Connection(room, name, sessionOf(room), passwordInput.value, receive, disconnected);
+    connection = new Connection(
+      { type: 'join', room, name, session: sessionOf(room), password: passwordInput.value }, receive, disconnected,
+    );
+  };
+
+  reportButton.onclick = () => reportDialog.showModal();
+  element<HTMLFormElement>('report-form').onsubmit = (event) => {
+    const text = reportText.value.trim();
+    if (event.submitter?.id !== 'send-report' || text === '') return;
+    connection?.send({ type: 'report', text });
+    reportText.value = '';
   };
 
   const roomUrl = element<HTMLInputElement>('room-url');

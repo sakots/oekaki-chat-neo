@@ -1,0 +1,24 @@
+import type { Report } from '../shared/protocol.ts';
+
+const MAX_REPORTS = 100;
+
+/** 運営者への通報。直近の分だけを持ち、再起動しても残るようにログにも書く */
+export class Reports {
+  #reports: Report[] = [];
+  #nextId = 0;
+
+  get all(): readonly Report[] {
+    return this.#reports;
+  }
+
+  add(report: Omit<Report, 'id' | 'at'>): void {
+    this.#reports.push({ ...report, id: this.#nextId++, at: Date.now() });
+    if (this.#reports.length > MAX_REPORTS) this.#reports.shift();
+    // JSONにすると改行が残らず、通報の文で偽の行を作れない
+    console.log('通報', JSON.stringify(report));
+  }
+
+  dismiss(id: number): void {
+    this.#reports = this.#reports.filter((report) => report.id !== id);
+  }
+}

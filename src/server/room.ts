@@ -2,7 +2,7 @@ import { MAX_LAYERS, isUndoable } from '../shared/op.ts';
 import type { Op } from '../shared/op.ts';
 import { Picture } from '../shared/picture.ts';
 import { WINDOW } from '../shared/protocol.ts';
-import type { ChatMessage, PersonInfo, ServerMessage } from '../shared/protocol.ts';
+import type { ChatMessage, PersonInfo, RoomInfo, ServerMessage } from '../shared/protocol.ts';
 import type { Bake } from './baker.ts';
 import { costOf } from './cost.ts';
 
@@ -65,6 +65,10 @@ export class Room {
     return this.#members.size;
   }
 
+  get info(): Omit<RoomInfo, 'id'> {
+    return { members: this.#members.size, ops: this.#seq, chats: this.#chats.length };
+  }
+
   /** 使っているメモリのおおよその量（バイト） */
   get bytes(): number {
     return (this.#baked?.length ?? 0) + this.#textLength + this.#authors.size * 300 + this.#knownIds.size * 100;
@@ -78,12 +82,12 @@ export class Room {
   }
 
   /** 部屋の中での番号を返す。履歴を送ってから配信先に加える。途中で待たないので、間の操作や発言は抜けも重なりもしない */
-  join(person: Person, member: Send, welcome = member): number {
+  join(person: Person, member: Send, welcome = member, moderated = false): number {
     const you = this.#authors.get(person.session) ?? this.#authors.size;
     this.#authors.set(person.session, you);
     this.#people[you] = { ...person, drewAt: this.#people[you]?.drewAt ?? 0 };
     const entries = this.#entries.map(({ json, by, active }) => `{"op":${json},"active":${active},"mine":${by === you}}`).join();
-    welcome(`{"type":"welcome","seq":${this.#seq},"baked":${this.#baked},"entries":[${entries}],"chats":${JSON.stringify(this.#chats)},"admin":${person.admin}}`);
+    welcome(`{"type":"welcome","seq":${this.#seq},"baked":${this.#baked},"entries":[${entries}],"chats":${JSON.stringify(this.#chats)},"admin":${person.admin},"moderated":${moderated}}`);
     this.#members.set(member, you);
     return you;
   }
