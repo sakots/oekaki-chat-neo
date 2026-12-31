@@ -168,6 +168,34 @@ test('1つの接続元が続けて作れる部屋の数を制限し、ある部�
   assert.equal((await join('made-0', 'n', 's', { headers })).of('welcome').length, 1);
 });
 
+test('参加者の一覧を全員に送り、10秒以内に戻った人は退室とみなさない', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const room = new Room(bakeNow);
+  const seen: string[][] = [];
+  const watch = (data: string) => {
+    const message: ServerMessage = JSON.parse(data);
+    if (message.type === 'welcome' || message.type === 'members') seen.push(message.members.map(({ by, name }) => `${name}${by}`));
+  };
+  room.join({ ...guest, session: 'a', name: 'あ' }, watch);
+  const [first, reloaded, copy] = [() => {}, () => {}, () => {}];
+  const second = { ...guest, session: 'b', name: 'い' };
+  room.join(second, first);
+  room.leave(first);
+  t.mock.timers.tick(9000);
+  room.join(second, reloaded);
+  t.mock.timers.tick(9000);
+  assert.deepEqual(seen.at(-1), ['あ0', 'い1']);
+
+  // 同じ人の接続が残っている間は、退室ではない
+  room.join(second, copy);
+  room.leave(reloaded);
+  t.mock.timers.tick(10_000);
+  assert.deepEqual(seen.at(-1), ['あ0', 'い1']);
+  room.leave(copy);
+  t.mock.timers.tick(10_000);
+  assert.deepEqual([seen[0], seen.at(-1)], [['あ0'], ['あ0']]);
+});
+
 test('絵のある部屋は、誰もいないまま期限が過ぎたら破棄する', (t) => {
   let now = 1000;
   t.mock.method(performance, 'now', () => now);

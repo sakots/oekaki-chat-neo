@@ -190,12 +190,31 @@ aside {
   grid-area: chat;
   min-height: 0;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
   background: var(--panel);
   border-left: 1px solid var(--line);
 }
 
+#members {
+  max-height: 25dvh;
+  padding: 6px 12px;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--line);
+}
+
+#members summary {
+  cursor: pointer;
+}
+
+#member-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
 #people {
+  grid-row: 2;
   max-height: 40dvh;
   padding: 6px 12px;
   overflow-y: auto;
@@ -232,12 +251,12 @@ aside {
   font-size: 13px;
 }
 
-#chat-log small {
+.number {
   margin-left: 6px;
   color: #5d6864;
 }
 
-#chat-log small.admin {
+.number.admin {
   padding: 0 6px;
   border-radius: 3px;
   background: var(--accent);
@@ -245,11 +264,11 @@ aside {
 }
 
 #chat-form {
-  grid-row: 3;
+  grid-row: 4;
 }
 
 #chat-log {
-  grid-row: 2;
+  grid-row: 3;
   margin: 0;
   padding: 10px 12px;
   overflow-y: auto;

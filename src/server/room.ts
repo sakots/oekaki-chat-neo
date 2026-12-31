@@ -2,7 +2,7 @@ import { MAX_LAYERS, isUndoable } from '../shared/op.ts';
 import type { Op } from '../shared/op.ts';
 import { Picture } from '../shared/picture.ts';
 import { WINDOW } from '../shared/protocol.ts';
-import type { ChatMessage, PersonInfo, RoomInfo, ServerMessage } from '../shared/protocol.ts';
+import type { ChatMessage, MemberInfo, PersonInfo, RoomInfo, ServerMessage } from '../shared/protocol.ts';
 import type { Bake } from './baker.ts';
 import { costOf } from './cost.ts';
 
@@ -12,6 +12,8 @@ export const BATCH = 100;
 const MAX_BATCH_COST = 1000;
 /** 焼き込みを待つ操作がこれを超えたら、新しい操作を断る */
 export const MAX_WAITING = 1000;
+/** 接続が切れてから退室とみなすまでの時間（ミリ秒）。リロードや一時的な切断を退室としない */
+const LEAVE_DELAY = 10_000;
 /** 再送を見分けるために覚えておく、受理したIDの数 */
 const MAX_KNOWN_IDS = 5000;
 
@@ -38,6 +40,10 @@ interface Entry {
 export class Room {
   /** 配信先と、その人の番号 */
   readonly #members = new Map<Send, number>();
+  /** 部屋にいるとみなす人の番号 */
+  readonly #present = new Set<number>();
+  /** 接続が切れた人を、退室とみなすタイマー */
+  readonly #leaving = new Map<number, NodeJS.Timeout>();
   readonly #bake: Bake;
   /** 焼き込んでいない操作。最後の `WINDOW` 個だけを取り消せる。配信と入室時の履歴で同じJSON文字列を使い回す */
   readonly #entries: Entry[] = [];
@@ -86,15 +92,30 @@ export class Room {
     const you = this.#authors.get(person.session) ?? this.#authors.size;
     this.#authors.set(person.session, you);
     this.#people[you] = { ...person, drewAt: this.#people[you]?.drewAt ?? 0 };
+    clearTimeout(this.#leaving.get(you));
+    this.#present.add(you);
     const entries = this.#entries.map(({ json, by, active }) => `{"op":${json},"active":${active},"mine":${by === you}}`).join();
-    welcome(`{"type":"welcome","seq":${this.#seq},"baked":${this.#baked},"entries":[${entries}],"chats":${JSON.stringify(this.#chats)},"admin":${person.admin},"moderated":${moderated}}`);
+    welcome(`{"type":"welcome","seq":${this.#seq},"baked":${this.#baked},"entries":[${entries}],"chats":${JSON.stringify(this.#chats)},"you":${you},"members":${JSON.stringify(this.#memberInfos())},"admin":${person.admin},"moderated":${moderated}}`);
     this.#members.set(member, you);
+    this.#announceMembers(member);
     return you;
   }
 
   leave(member: Send): void {
+    const by = this.#members.get(member);
+    if (by === undefined) return;
     this.#members.delete(member);
     if (this.#members.size === 0) this.#emptySince = performance.now();
+    clearTimeout(this.#leaving.get(by));
+    this.#leaving.set(by, setTimeout(() => this.dismiss(by), LEAVE_DELAY).unref());
+  }
+
+  /** 接続が残っていなければ、退室とみなす */
+  dismiss(by: number): void {
+    clearTimeout(this.#leaving.get(by));
+    this.#leaving.delete(by);
+    if ([...this.#members.values()].includes(by) || !this.#present.delete(by)) return;
+    this.#announceMembers();
   }
 
   /** 操作を受理して全員に送る。受理しなければ理由を返す。再送された操作なら理由は空 */
@@ -176,6 +197,17 @@ export class Room {
 
   broadcast(data: string, except?: Send): void {
     for (const send of this.#members.keys()) if (send !== except) send(data);
+  }
+
+  #memberInfos(): MemberInfo[] {
+    return [...this.#present].sort((a, b) => a - b).map((by) => {
+      const { name, admin } = this.#people[by]!;
+      return { by, name, admin };
+    });
+  }
+
+  #announceMembers(except?: Send): void {
+    this.broadcast(JSON.stringify({ type: 'members', members: this.#memberInfos() } satisfies ServerMessage), except);
   }
 
   #remember(id: string): void {

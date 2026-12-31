@@ -7,6 +7,7 @@ import { setUpChat } from './chat.ts';
 import { Connection } from './connection.ts';
 import { element } from './dom.ts';
 import { randomId } from './id.ts';
+import { setUpMembers } from './members.ts';
 import { setUpPeople } from './people.ts';
 
 const NAME_KEY = 'oekaki-chat-neo:name';
@@ -50,7 +51,10 @@ function setUpRoom(room: string): void {
   let noticeTimer = 0;
   /** 接続をやり直すたびに変わる番号 */
   let visits = 0;
+  /** 部屋の中での自分の番号 */
+  let you = 0;
   const board = setUpBoard((message) => connection?.send(message), nextId);
+  const showMembers = setUpMembers();
   const people = setUpPeople((message) => connection?.send(message));
   const chat = setUpChat((message) => connection?.send(message), nextId);
 
@@ -66,6 +70,8 @@ function setUpRoom(room: string): void {
         board.restore(picture, message);
         if (message.admin) adminPassword.keep(passwordInput.value);
         chat.restore(message.chats, message.admin);
+        you = message.you;
+        showMembers(message.members, you);
         people.enable(message.admin);
         reportButton.hidden = !message.moderated || message.admin;
         status.textContent = '';
@@ -85,6 +91,9 @@ function setUpRoom(room: string): void {
         break;
       case 'chatRemoved':
         chat.remove(message.ids);
+        break;
+      case 'members':
+        showMembers(message.members, you);
         break;
       case 'people':
         people.show(message.people);

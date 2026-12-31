@@ -50,6 +50,8 @@ test('追い出した人は、退室した後でも、どの部屋にも入れ�
 
   admin.send({ type: 'ban', by: person.by, erase: false });
   await once(elsewhere.socket, 'close', { signal: AbortSignal.timeout(5000) });
+  // 切れてすぐに追い出しても、一覧からは待たずに消える
+  await friend.until(() => friend.of('members').at(-1)?.members.length === 2);
   for (const room of ['r', 'other']) {
     assert.equal((await join(room, '別名', 'new', { to, headers: from('bad') })).of('refused').length, 1);
   }

@@ -1,5 +1,5 @@
 import { MAX_CHAT_LENGTH } from '../shared/protocol.ts';
-import type { ChatMessage, ClientMessage } from '../shared/protocol.ts';
+import type { ChatMessage, ClientMessage, MemberInfo } from '../shared/protocol.ts';
 import { element } from './dom.ts';
 
 type OutgoingChat = Extract<ClientMessage, { type: 'chat' }>;
@@ -82,20 +82,26 @@ export function setUpChat(send: (message: ClientMessage) => void, nextId: () => 
   };
 }
 
-function renderChat({ name, text, at, by, admin }: ChatMessage): HTMLLIElement {
+/** 名前は誰でも名乗れるので、サーバーが決めた番号と印を添える */
+export function numberOf({ by, admin }: Pick<MemberInfo, 'by' | 'admin'>): HTMLElement {
+  const number = document.createElement('small');
+  number.className = 'number';
+  number.textContent = admin ? '運営者' : `#${by}`;
+  number.classList.toggle('admin', admin);
+  return number;
+}
+
+function renderChat(chat: ChatMessage): HTMLLIElement {
+  const { name, text, at } = chat;
   const item = document.createElement('li');
   const author = document.createElement('b');
-  const number = document.createElement('small');
   const time = document.createElement('time');
   const body = document.createElement('p');
   const date = new Date(at);
   author.textContent = name;
-  // 名前は誰でも名乗れるので、サーバーが決めた番号と印を添える
-  number.textContent = admin ? '運営者' : `#${by}`;
-  number.classList.toggle('admin', admin);
   time.dateTime = date.toISOString();
   time.textContent = date.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
   body.textContent = text;
-  item.append(author, number, time, body);
+  item.append(author, numberOf(chat), time, body);
   return item;
 }

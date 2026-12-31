@@ -24,11 +24,16 @@ export interface ChatMessage {
   admin: boolean;
 }
 
-/** 運営者に見せる、部屋にいる人と、描くか発言した人 */
-export interface PersonInfo {
+/** 参加者全員に見せる、部屋にいる人 */
+export interface MemberInfo {
+  /** 部屋の中での番号 */
   by: number;
   name: string;
   admin: boolean;
+}
+
+/** 運営者に見せる、部屋にいる人と、描くか発言した人 */
+export interface PersonInfo extends MemberInfo {
   online: boolean;
   /** 直近の `WINDOW` 回のうち、この人が描いて残っている数 */
   drawn: number;
@@ -110,8 +115,13 @@ export type ClientMessage =
   | { type: 'dismissReport'; id: number };
 
 export type ServerMessage =
-  /** `baked` に `entries` の有効な操作を順に適用すると今の絵になる。`seq` は最後の操作の連番 */
-  | { type: 'welcome'; seq: number; baked: BakedPicture | null; entries: HistoryEntry[]; chats: ChatMessage[]; admin: boolean; moderated: boolean }
+  /** `baked` に `entries` の有効な操作を順に適用すると今の絵になる。`seq` は最後の操作の連番、`you` は受け取る人の番号 */
+  | {
+    type: 'welcome'; seq: number; baked: BakedPicture | null; entries: HistoryEntry[]; chats: ChatMessage[];
+    you: number; members: MemberInfo[]; admin: boolean; moderated: boolean;
+  }
+  /** 部屋にいる人が変わった */
+  | { type: 'members'; members: MemberInfo[] }
   | { type: 'op'; seq: number; op: Op }
   | LiveMessage
   /** 途中の線が、確定せずに終わった */

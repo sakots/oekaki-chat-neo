@@ -278,6 +278,7 @@ function acceptConnection(shared: Shared, socket: WebSocket, visitor: Visitor): 
       const isTarget = isNear ? member.room === room && member.author === by : member.address === person.address;
       if (isTarget && !member.admin) member.expel('運営者の判断により、退室になりました。');
     }
+    room.dismiss(by);
     if (erase) room.erase(by);
     const text = isNear
       ? `${person.name} さんを退室させました。同じIPなので、入室は禁止していません。`
