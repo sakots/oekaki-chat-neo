@@ -95,7 +95,52 @@ chmod 600 .env   # 他のユーザーに合言葉を読まれないようにす�
 
 サーバーを終えると、公開も終わります。公開している間は、PCがスリープしないようにしてください。
 
-独自ドメインがあるときは、`TUNNEL` を使わず、自分で用意したHTTPSのリバースプロキシを前に置けます。`HOST` は `127.0.0.1` のままにし、`ADMIN_PASSWORD` と `ADDRESS_HEADER` を指定してください。
+### 独自ドメインで公開する
+
+独自ドメインがあるときは、`TUNNEL` を使わず、次のどちらかで公開します。HTTPSの証明書は、どちらも自動で用意されます。自宅のPCで動かすなら、Cloudflare Tunnelを勧めます。
+
+| | Cloudflare Tunnel | Caddy |
+| --- | --- | --- |
+| ルーターのポート開放 | 不要 | 80番と443番が必要 |
+| 自宅のIP | 参加者に見えない | DNSから誰でも分かる |
+| 自宅のIPが変わったとき | 影響なし | DNSの更新が必要 |
+| IPv4を共有する回線（CGNATなど） | 使える | IPv4では基本的に使えない |
+
+#### Cloudflare Tunnelを使う
+
+1. ドメインをCloudflareで管理します。他社で買ったドメインは、ネームサーバーをCloudflareに変えます。
+2. [Cloudflareの手順](https://developers.cloudflare.com/tunnel/get-started/)でトンネルを作り、PCで `cloudflared` を常駐させます。
+3. トンネルに公開するホスト名（例: `chat.example.com`）を追加し、転送先を `http://127.0.0.1:3000` にします。
+4. `.env` に次のように書き、`pnpm start` で起動します。
+
+   ```bash
+   ADMIN_PASSWORD='12文字以上の推測できない合言葉'
+   ADDRESS_HEADER=CF-Connecting-IP
+   ```
+
+#### Caddyを使う
+
+1. ドメインのAレコードを自宅のIPに向け、ルーターで80番と443番をPCに転送します。3000番は外に開けないでください。
+2. [Caddy](https://caddyserver.com/docs/install)を入れ、`Caddyfile` に次のように書いて動かします。
+
+   ```text
+   chat.example.com {
+     reverse_proxy 127.0.0.1:3000
+   }
+   ```
+
+3. `.env` に次のように書き、`pnpm start` で起動します。
+
+   ```bash
+   ADMIN_PASSWORD='12文字以上の推測できない合言葉'
+   ADDRESS_HEADER=X-Forwarded-For
+   ```
+
+#### 公開する前に確かめる
+
+- `TUNNEL` と `HOST` は、書かないか空にします。
+- `ADMIN_PASSWORD` と `ADDRESS_HEADER` は、忘れても起動します。合言葉がないと、誰でも部屋を作れます。ヘッダーの指定がないと、全員が同じIPとみなされ、荒らしだけを入室禁止にできません。
+- `https://chat.example.com/admin` で部屋を作り、スマートフォンのモバイル回線など、別の回線から入室します。管理画面から入った部屋でその人を追い出し、入り直せないことを確かめます。
 
 ### 運営者の管理
 
