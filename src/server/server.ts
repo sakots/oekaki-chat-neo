@@ -28,6 +28,8 @@ export interface Options {
   password?: string | undefined;
   /** 誰もいない部屋を残す時間（ミリ秒） */
   roomLifetime: number;
+  /** 全部屋の絵・操作・会話に使うメモリの上限（バイト） */
+  maxMemory: number;
 }
 
 export const DEFAULTS: Options = {
@@ -35,10 +37,13 @@ export const DEFAULTS: Options = {
   maxConnectionsPerAddress: 20,
   joinTimeout: 10_000,
   roomLifetime: 24 * 60 * 60 * 1000,
+  maxMemory: 512 * 1024 * 1024,
 };
 
-/** 送信待ちがこれを超えた接続は切り、再接続で同期させる。履歴の一括送信より大きくする */
-const MAX_BUFFERED = 32 * 1024 * 1024;
+/** 入室時の絵と履歴の他に、送信待ちがこれを超えた接続は切り、再接続で同期させる */
+const MAX_BUFFERED = 2 * 1024 * 1024;
+/** 全員分の送信待ちがこれを超えている間は、入室を断る */
+const MAX_TOTAL_BUFFERED = 256 * 1024 * 1024;
 
 const ASSETS: Record<string, string> = {
   '/main.js': 'text/javascript; charset=utf-8',
@@ -74,12 +79,13 @@ export function createServer(clientDir: URL, change: Partial<Options> = {}): htt
   });
   const rooms = new Map<string, Room>();
   const baker = createBaker();
+  const isBusy = () => [...sockets.clients].reduce((sum, { bufferedAmount }) => sum + bufferedAmount, 0) > MAX_TOTAL_BUFFERED;
   const responding = new WeakSet<WebSocket>();
 
   sockets.on('connection', (socket, request) => {
     responding.add(socket);
     socket.on('pong', () => responding.add(socket));
-    acceptConnection(rooms, socket, entered.get(request)!, options, baker.bake);
+    acceptConnection(rooms, socket, entered.get(request)!, options, baker.bake, isBusy);
   });
 
   const heartbeat = setInterval(() => {
@@ -102,7 +108,7 @@ export function createServer(clientDir: URL, change: Partial<Options> = {}): htt
 }
 
 function acceptConnection(
-  rooms: Map<string, Room>, socket: WebSocket, visitor: Visitor, options: Options, bake: Bake,
+  rooms: Map<string, Room>, socket: WebSocket, visitor: Visitor, options: Options, bake: Bake, isBusy: () => boolean,
 ): void {
   const joinTimer = setTimeout(() => socket.terminate(), options.joinTimeout);
   const opLimit = new RateLimit(10, 120);
@@ -112,10 +118,24 @@ function acceptConnection(
   /** 中継している途中の線 */
   let liveId: string | undefined;
 
+  /** まだ送り終えていない、入室時の絵と履歴の大きさ */
+  let welcomeSize = 0;
+
   const deliver: Send = (data) => {
     if (socket.readyState !== WebSocket.OPEN) return;
-    if (socket.bufferedAmount > MAX_BUFFERED) socket.terminate();
+    if (socket.bufferedAmount > welcomeSize + MAX_BUFFERED) socket.terminate();
     else socket.send(data);
+  };
+
+  const welcome: Send = (data) => {
+    welcomeSize = Buffer.byteLength(data);
+    socket.send(data, () => (welcomeSize = 0));
+  };
+
+  const isFull = () => {
+    let bytes = 0;
+    for (const room of rooms.values()) bytes += room.bytes;
+    return bytes >= options.maxMemory;
   };
 
   const refuse = (reason: string, needsPassword = false) => {
@@ -126,22 +146,24 @@ function acceptConnection(
   const join = ({ room: id, name, session, password }: Extract<ClientMessage, { type: 'join' }>) => {
     clearTimeout(joinTimer);
     if (!visitor.joins.take()) return refuse('続けて入室しすぎています。少し待ってから入室してください。');
+    if (isBusy()) return refuse('サーバーが混み合っています。少し待ってから入室してください。');
     let room = rooms.get(id);
     if (!room) {
       if (options.password !== undefined && !isSameText(password, options.password)) {
         return refuse(password === '' ? 'この部屋はまだありません。作るには合言葉が必要です。' : '合言葉が違います。', true);
       }
       if (rooms.size >= MAX_ROOMS) return refuse('サーバーの部屋の数が上限に達しています。');
+      if (isFull()) return refuse('サーバーの容量が上限に達しています。');
       if (!visitor.creations.take()) return refuse('続けて部屋を作りすぎています。しばらく待ってから作ってください。');
       room = new Room(bake);
       rooms.set(id, room);
     }
     if (room.memberCount >= MAX_MEMBERS) return refuse('この部屋は満員です。');
-    joined = { id, name, room, author: room.join(session, deliver) };
+    joined = { id, name, room, author: room.join(session, deliver, welcome) };
   };
 
   const submit = ({ room, author }: { room: Room; author: number }, op: Op) => {
-    const reason = opLimit.take() && visitor.work.take(costOf(op)) ? room.submit(op, author) : '続けて操作しすぎているため、一部の操作を取り消しました。';
+    const reason = isFull() ? 'サーバーの容量が上限に達しているため、描けません。' : opLimit.take() && visitor.work.take(costOf(op)) ? room.submit(op, author) : '続けて操作しすぎているため、一部の操作を取り消しました。';
     if (reason !== undefined) {
       send(socket, { type: 'rejected', id: op.id, reason });
       if (liveId === op.id) cancelLive(room);

@@ -43,6 +43,8 @@ export class Room {
   /** 古い操作を焼き込んだ絵を、送る形にしたもの */
   #baked: string | null = null;
   #baking = false;
+  /** 操作と会話の文字列の長さの合計 */
+  #textLength = 0;
 
   constructor(bake: Bake) {
     this.#bake = bake;
@@ -52,6 +54,11 @@ export class Room {
     return this.#members.size;
   }
 
+  /** 使っているメモリのおおよその量（バイト） */
+  get bytes(): number {
+    return (this.#baked?.length ?? 0) + this.#textLength + (this.#authors.size + this.#knownIds.size) * 100;
+  }
+
   /** 誰もおらず、何も残っていないか、最後の人が退室してから `lifetime` ミリ秒が過ぎたか */
   isDisposable(lifetime: number): boolean {
     if (this.#members.size > 0) return false;
@@ -59,11 +66,11 @@ export class Room {
   }
 
   /** 部屋の中での番号を返す。履歴を送ってから配信先に加える。途中で待たないので、間の操作や発言は抜けも重なりもしない */
-  join(session: string, member: Send): number {
+  join(session: string, member: Send, welcome = member): number {
     const you = this.#authors.get(session) ?? this.#authors.size;
     this.#authors.set(session, you);
     const entries = this.#entries.map(({ json, by, active }) => `{"op":${json},"active":${active},"mine":${by === you}}`).join();
-    member(`{"type":"welcome","seq":${this.#seq},"baked":${this.#baked},"entries":[${entries}],"chats":${JSON.stringify(this.#chats)}}`);
+    welcome(`{"type":"welcome","seq":${this.#seq},"baked":${this.#baked},"entries":[${entries}],"chats":${JSON.stringify(this.#chats)}}`);
     this.#members.add(member);
     return you;
   }
@@ -94,6 +101,7 @@ export class Room {
     const json = JSON.stringify(op);
     if (op.type !== 'undo' && op.type !== 'redo') {
       this.#entries.push({ id: op.id, json, by, undoable: isUndoable(op), active: true, cost: costOf(op) });
+      this.#textLength += json.length;
       if (this.#entries.length >= WINDOW + BATCH) void this.#bakeOldest();
     }
     this.broadcast(`{"type":"op","seq":${++this.#seq},"op":${json}}`);
@@ -104,7 +112,8 @@ export class Room {
   chat(chat: ChatMessage): void {
     if (this.#chats.some(({ id }) => id === chat.id)) return;
     this.#chats.push(chat);
-    if (this.#chats.length > MAX_CHATS) this.#chats.shift();
+    this.#textLength += chat.text.length * 2;
+    if (this.#chats.length > MAX_CHATS) this.#textLength -= this.#chats.shift()!.text.length * 2;
     this.broadcast(JSON.stringify({ type: 'chat', chat }));
   }
 
@@ -129,7 +138,7 @@ export class Room {
       while (count < BATCH && cost < MAX_BATCH_COST) cost += this.#entries[count++]!.cost;
       const ops = this.#entries.slice(0, count).filter(({ active }) => active).map(({ json }) => json);
       if (ops.length > 0) this.#baked = await this.#bake(this.#baked, ops);
-      this.#entries.splice(0, count);
+      for (const { json } of this.#entries.splice(0, count)) this.#textLength -= json.length;
     }
     this.#baking = false;
   }

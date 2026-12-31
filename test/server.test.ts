@@ -390,6 +390,16 @@ test('1人の重い操作は断るが、別の接続元の操作は受け付け�
   await b.until(() => b.ops().some(({ id }) => id === 'b-1'));
 });
 
+test('メモリの上限に達したら、新しい部屋と操作を断り、すでにある絵は残す', async () => {
+  const to = await listen({ maxMemory: 3000 });
+  const a = await join('full', 'n', 's', { to });
+  for (let i = 0; i < 40; i++) a.draw(`f-${i}`);
+  await a.until(() => a.ops().length + a.of('rejected').length === 40);
+  assert.ok(a.ops().length > 0 && a.of('rejected').length > 0);
+  assert.equal((await join('another', 'n', 's', { to })).of('refused').length, 1);
+  assert.deepEqual((await join('full', 'n', 's', { to })).ops(), a.ops());
+});
+
 test('レイヤーの枚数を1〜10枚に保つ', () => {
   const room = new Room(bakeNow);
   for (let i = 0; i < 8; i++) assert.equal(room.submit({ type: 'add', id: `l${i}` }, 1), undefined);
