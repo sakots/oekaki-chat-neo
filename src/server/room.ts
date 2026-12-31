@@ -29,6 +29,8 @@ export class Room {
   readonly #knownIds = new Set<string>();
   readonly #chats: ChatMessage[] = [];
   #seq = 0;
+  /** 最後の人が退室した時刻 */
+  #emptySince = 0;
   /** 古い操作を焼き込んだ絵と、それを送る形にしたもの */
   #picture: Picture | undefined;
   #baked: BakedPicture | null = null;
@@ -37,8 +39,10 @@ export class Room {
     return this.#members.size;
   }
 
-  get isDisposable(): boolean {
-    return this.#members.size === 0 && this.#seq === 0 && this.#chats.length === 0;
+  /** 誰もおらず、何も残っていないか、最後の人が退室してから `lifetime` ミリ秒が過ぎたか */
+  isDisposable(lifetime: number): boolean {
+    if (this.#members.size > 0) return false;
+    return (this.#seq === 0 && this.#chats.length === 0) || performance.now() - this.#emptySince >= lifetime;
   }
 
   /** 部屋の中での番号を返す。履歴を送ってから配信先に加える。途中で待たないので、間の操作や発言は抜けも重なりもしない */
@@ -55,6 +59,7 @@ export class Room {
 
   leave(member: Send): void {
     this.#members.delete(member);
+    if (this.#members.size === 0) this.#emptySince = performance.now();
   }
 
   /** 操作を受理して全員に送る。受理しなければ理由を返す。再送された操作なら理由は空 */

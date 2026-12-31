@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import * as http from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import { HEARTBEAT_INTERVAL, MAX_MEMBERS, isRoomId, parseClientMessage } from '../shared/protocol.ts';
@@ -20,12 +21,17 @@ export interface Options {
   maxConnectionsPerAddress: number;
   /** 接続してから入室するまでに待つ時間（ミリ秒） */
   joinTimeout: number;
+  /** 部屋を作るための合言葉。無ければ誰でも作れる */
+  password?: string | undefined;
+  /** 誰もいない部屋を残す時間（ミリ秒） */
+  roomLifetime: number;
 }
 
 export const DEFAULTS: Options = {
   maxConnections: 300,
   maxConnectionsPerAddress: 20,
   joinTimeout: 10_000,
+  roomLifetime: 24 * 60 * 60 * 1000,
 };
 
 /** 送信待ちがこれを超えた接続は切り、再接続で同期させる。履歴の一括送信より大きくする */
@@ -74,6 +80,7 @@ export function createServer(clientDir: URL, change: Partial<Options> = {}): htt
 
   const heartbeat = setInterval(() => {
     visitors.sweep();
+    for (const [id, room] of rooms) if (room.isDisposable(options.roomLifetime)) rooms.delete(id);
     for (const socket of sockets.clients) {
       if (!responding.delete(socket)) {
         socket.terminate();
@@ -87,8 +94,8 @@ export function createServer(clientDir: URL, change: Partial<Options> = {}): htt
   return server;
 }
 
-function acceptConnection(rooms: Map<string, Room>, socket: WebSocket, visitor: Visitor, { joinTimeout }: Options): void {
-  const joinTimer = setTimeout(() => socket.terminate(), joinTimeout);
+function acceptConnection(rooms: Map<string, Room>, socket: WebSocket, visitor: Visitor, options: Options): void {
+  const joinTimer = setTimeout(() => socket.terminate(), options.joinTimeout);
   const opLimit = new RateLimit(10, 120);
   const liveLimit = new RateLimit(60, 600);
   const chatLimit = new RateLimit(1, 10);
@@ -102,17 +109,21 @@ function acceptConnection(rooms: Map<string, Room>, socket: WebSocket, visitor: 
     else socket.send(data);
   };
 
-  const refuse = (reason: string) => {
-    send(socket, { type: 'refused', reason });
+  const refuse = (reason: string, needsPassword = false) => {
+    send(socket, { type: 'refused', reason, needsPassword });
     socket.close(1008);
   };
 
-  const join = ({ room: id, name, session }: Extract<ClientMessage, { type: 'join' }>) => {
+  const join = ({ room: id, name, session, password }: Extract<ClientMessage, { type: 'join' }>) => {
     clearTimeout(joinTimer);
     if (!visitor.joins.take()) return refuse('続けて入室しすぎています。少し待ってから入室してください。');
     let room = rooms.get(id);
     if (!room) {
+      if (options.password !== undefined && !isSameText(password, options.password)) {
+        return refuse(password === '' ? 'この部屋はまだありません。作るには合言葉が必要です。' : '合言葉が違います。', true);
+      }
       if (rooms.size >= MAX_ROOMS) return refuse('サーバーの部屋の数が上限に達しています。');
+      if (!visitor.creations.take()) return refuse('続けて部屋を作りすぎています。しばらく待ってから作ってください。');
       room = new Room();
       rooms.set(id, room);
     }
@@ -166,12 +177,18 @@ function acceptConnection(rooms: Map<string, Room>, socket: WebSocket, visitor: 
     if (!joined) return;
     joined.room.leave(deliver);
     cancelLive(joined.room);
-    if (joined.room.isDisposable) rooms.delete(joined.id);
+    if (joined.room.isDisposable(options.roomLifetime)) rooms.delete(joined.id);
   });
 }
 
 function send(socket: WebSocket, message: ServerMessage): void {
   socket.send(JSON.stringify(message));
+}
+
+/** 比べる時間の差から合言葉を推測されないように、ハッシュを比べる */
+function isSameText(a: string, b: string): boolean {
+  const [hashA, hashB] = [a, b].map((text) => createHash('sha256').update(text).digest());
+  return timingSafeEqual(hashA!, hashB!);
 }
 
 /** 別のサイトのページから、手元のサーバーへ接続されるのを防ぐ。ブラウザ以外は Origin を送らない */

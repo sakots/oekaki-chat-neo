@@ -7,13 +7,15 @@ export class Visitor {
   readonly address: string;
   connections = 0;
   readonly joins = new RateLimit(0.5, 20);
+  /** 部屋の作成。10分に1つずつ回復する */
+  readonly creations = new RateLimit(1 / 600, 5);
 
   constructor(address: string) {
     this.address = address;
   }
 
   get isForgettable(): boolean {
-    return this.connections === 0 && this.joins.isFull;
+    return this.connections === 0 && this.joins.isFull && this.creations.isFull;
   }
 }
 

@@ -87,10 +87,10 @@ class Client {
 
 let sessions = 0;
 
-async function join(room: string, name = '名前', session = `session-${sessions++}`) {
-  const client = new Client();
+async function join(room: string, name = '名前', session = `session-${sessions++}`, { headers = {}, to = port, password = '' } = {}) {
+  const client = new Client(headers, to);
   await once(client.socket, 'open');
-  client.send({ type: 'join', room, name, session });
+  client.send({ type: 'join', room, name, session, password });
   await client.until(() => client.received.length > 0);
   return client;
 }
@@ -176,7 +176,7 @@ test('別の部屋には描画も会話も届かない', async () => {
 });
 
 test('不正なデータを送った接続を閉じる', async () => {
-  const invalid = ['{', { type: 'op', op: op('bad', { size: 999 }) }, { type: 'join', room: 'other', name: 'n', session: 's' }];
+  const invalid = ['{', { type: 'op', op: op('bad', { size: 999 }) }, { type: 'join', room: 'other', name: 'n', session: 's', password: '' }];
   for (const message of invalid) {
     const client = await join('invalid');
     client.send(message);
@@ -223,10 +223,43 @@ test('入室しない接続を閉じ、入室した接続は閉じない', async
   const to = await listen({ joinTimeout: 100 });
   const [idle, active] = [new Client({}, to), new Client({}, to)];
   await Promise.all([once(idle.socket, 'open'), once(active.socket, 'open')]);
-  active.send({ type: 'join', room: 'r', name: 'n', session: 's' });
+  active.send({ type: 'join', room: 'r', name: 'n', session: 's', password: '' });
   await once(idle.socket, 'close', { signal: AbortSignal.timeout(5000) });
   active.draw('a');
   await active.until(() => active.ops().length === 1);
+});
+
+test('合言葉を設定したサーバーでは、部屋を作るときだけ合言葉を求める', async () => {
+  const to = await listen({ password: 'ひらけごま' });
+  for (const password of ['', 'ちがう']) {
+    const [answer] = (await join('p', 'n', 's', { to, password })).of('refused');
+    assert.equal(answer?.needsPassword, true);
+  }
+  const owner = await join('p', 'n', 's', { to, password: 'ひらけごま' });
+  assert.equal(owner.of('welcome').length, 1);
+  assert.equal((await join('p', 'n', 's', { to })).of('welcome').length, 1);
+});
+
+test('1つの接続元が続けて作れる部屋の数を制限し、ある部屋への入室は断らない', async () => {
+  const headers = { 'x-test-address': 'creator' };
+  for (let i = 0; i < 5; i++) assert.equal((await join(`made-${i}`, 'n', 's', { headers })).of('welcome').length, 1);
+  assert.equal((await join('made-5', 'n', 's', { headers })).of('refused').length, 1);
+  assert.equal((await join('made-0', 'n', 's', { headers })).of('welcome').length, 1);
+});
+
+test('絵のある部屋は、誰もいないまま期限が過ぎたら破棄する', (t) => {
+  let now = 1000;
+  t.mock.method(performance, 'now', () => now);
+  const room = new Room();
+  const member = () => {};
+  room.join('s', member);
+  room.submit(op('1'), 0);
+  now += 5000;
+  assert.equal(room.isDisposable(100), false);
+  room.leave(member);
+  assert.equal(room.isDisposable(100), false);
+  now += 100;
+  assert.equal(room.isDisposable(100), true);
 });
 
 test('別のサイトからの接続を断る', async () => {

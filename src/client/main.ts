@@ -34,6 +34,8 @@ function setUpRoom(room: string): void {
   const entryError = element('entry-error');
   const enter = element<HTMLButtonElement>('enter');
   const nameInput = element<HTMLInputElement>('name');
+  const passwordField = element('password-field');
+  const passwordInput = element<HTMLInputElement>('password');
   const roomView = element('room');
   const status = element('status');
 
@@ -89,6 +91,10 @@ function setUpRoom(room: string): void {
         entry.hidden = false;
         entryError.textContent = message.reason;
         enter.disabled = false;
+        if (message.needsPassword) {
+          passwordField.hidden = false;
+          passwordInput.select();
+        }
         break;
     }
   }
@@ -118,7 +124,7 @@ function setUpRoom(room: string): void {
     localStorage.setItem(NAME_KEY, name);
     entryError.textContent = '';
     enter.disabled = true;
-    connection = new Connection(room, name, sessionOf(room), receive, disconnected);
+    connection = new Connection(room, name, sessionOf(room), passwordInput.value, receive, disconnected);
   };
 
   const roomUrl = element<HTMLInputElement>('room-url');

@@ -5,10 +5,13 @@ const host = process.env.HOST || '127.0.0.1';
 const port = Number(process.env.PORT || 3000);
 
 // src/server と dist/server のどちらから起動しても、同じ dist/client を指す
+const hours = limitFrom('ROOM_LIFETIME_HOURS');
 const server = createServer(new URL('../../dist/client/', import.meta.url), {
   addressHeader: process.env.ADDRESS_HEADER?.toLowerCase(),
   maxConnections: limitFrom('MAX_CONNECTIONS') ?? DEFAULTS.maxConnections,
   maxConnectionsPerAddress: limitFrom('MAX_CONNECTIONS_PER_IP') ?? DEFAULTS.maxConnectionsPerAddress,
+  password: process.env.CREATE_PASSWORD || undefined,
+  roomLifetime: hours === undefined ? DEFAULTS.roomLifetime : hours * 60 * 60 * 1000,
 });
 server.listen(port, host, () => {
   const addresses = host === '0.0.0.0' || host === '::' ? localAddresses() : [host];

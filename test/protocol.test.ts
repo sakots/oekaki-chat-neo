@@ -5,26 +5,29 @@ import { MAX_LIVE_POINTS, parseClientMessage } from '../src/shared/protocol.ts';
 const parse = (value: unknown) => parseClientMessage(JSON.stringify(value));
 
 test('入室要求の表示名は前後の空白を除いて受け取る', () => {
-  assert.deepEqual(parse({ type: 'join', room: 'room_1-A', name: ' さこつ ', session: 's-1' }), {
+  assert.deepEqual(parse({ type: 'join', room: 'room_1-A', name: ' さこつ ', session: 's-1', password: 'p' }), {
     type: 'join',
     room: 'room_1-A',
     name: 'さこつ',
     session: 's-1',
+    password: 'p',
   });
-  assert.ok(parse({ type: 'join', room: 'r', name: '🎨'.repeat(20), session: 's' }));
+  assert.ok(parse({ type: 'join', room: 'r', name: '🎨'.repeat(20), session: 's', password: '' }));
 });
 
 test('不正な入室要求を断る', () => {
   for (const name of ['', ' \u3000 ', 'あ'.repeat(21), 1]) {
-    assert.equal(parse({ type: 'join', room: 'r', name, session: 's' }), null);
+    assert.equal(parse({ type: 'join', room: 'r', name, session: 's', password: '' }), null);
   }
   for (const room of ['', '../a', 'あ', 'a'.repeat(65), null]) {
-    assert.equal(parse({ type: 'join', room, name: 'n', session: 's' }), null);
+    assert.equal(parse({ type: 'join', room, name: 'n', session: 's', password: '' }), null);
   }
 });
 
 test('合言葉のない入室要求を断る', () => {
-  assert.equal(parse({ type: 'join', room: 'r', name: 'n' }), null);
+  assert.equal(parse({ type: 'join', room: 'r', name: 'n', password: '' }), null);
+  assert.equal(parse({ type: 'join', room: 'r', name: 'n', session: 's' }), null);
+  assert.equal(parse({ type: 'join', room: 'r', name: 'n', session: 's', password: 'a'.repeat(101) }), null);
 });
 
 test('途中の線は、描き方と点を検証する', () => {

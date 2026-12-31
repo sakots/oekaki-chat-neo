@@ -32,7 +32,8 @@ input {
   color: inherit;
 }
 
-input:not([type]) {
+input:not([type]),
+input[type="password"] {
   min-width: 0;
   padding: 4px 8px;
   border: 1px solid var(--line);

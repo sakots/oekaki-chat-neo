@@ -4,6 +4,7 @@ import type { LayerState } from './picture.ts';
 
 export const MAX_NAME_LENGTH = 20;
 export const MAX_CHAT_LENGTH = 500;
+export const MAX_PASSWORD_LENGTH = 100;
 export const MAX_MEMBERS = 30;
 /** 途中の線を1回に送る点の数 */
 export const MAX_LIVE_POINTS = 256;
@@ -46,8 +47,8 @@ export interface HistoryEntry {
 }
 
 export type ClientMessage =
-  /** `session` は、入り直しても自分の操作を取り消せるようにする合言葉。他の人には送らない */
-  | { type: 'join'; room: string; name: string; session: string }
+  /** `session` は、入り直しても自分の操作を取り消せるようにする合言葉、`password` は部屋を作るための合言葉。他の人には送らない */
+  | { type: 'join'; room: string; name: string; session: string; password: string }
   | { type: 'op'; op: Op }
   | LiveMessage
   | { type: 'chat'; id: string; text: string };
@@ -62,8 +63,8 @@ export type ServerMessage =
   | { type: 'chat'; chat: ChatMessage }
   /** 操作か発言を1つ断った。接続は続く */
   | { type: 'rejected'; id: string; reason: string }
-  /** 接続を断った。この後に切断する */
-  | { type: 'refused'; reason: string }
+  /** 接続を断った。この後に切断する。`needsPassword` は、部屋を作るのに正しい合言葉が要ることを表す */
+  | { type: 'refused'; reason: string; needsPassword?: boolean }
   | { type: 'heartbeat' };
 
 export function isRoomId(value: unknown): value is string {
@@ -89,8 +90,9 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   switch (value.type) {
     case 'join': {
       const name = parseText(value.name, MAX_NAME_LENGTH);
-      const { room, session } = value;
-      return isRoomId(room) && name !== null && isId(session) ? { type: 'join', room, name, session } : null;
+      const { room, session, password } = value;
+      if (typeof password !== 'string' || password.length > MAX_PASSWORD_LENGTH) return null;
+      return isRoomId(room) && name !== null && isId(session) ? { type: 'join', room, name, session, password } : null;
     }
     case 'op': {
       const op = parseOp(value.op);
