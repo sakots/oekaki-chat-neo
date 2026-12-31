@@ -116,6 +116,8 @@ export type ClientMessage =
   | { type: 'op'; op: Op }
   | LiveMessage
   | { type: 'chat'; id: string; text: string }
+  /** 絵を端末に保存した */
+  | { type: 'saved' }
   | { type: 'report'; text: string }
   /** 入室せずに、管理画面を使う */
   | { type: 'admin'; password: string }
@@ -143,6 +145,8 @@ export type ServerMessage =
   | { type: 'cancel'; id: string }
   | { type: 'chat'; chat: ChatMessage }
   | { type: 'chatRemoved'; id: string }
+  /** 部屋の人が、絵を端末に保存した */
+  | { type: 'saved'; member: MemberInfo }
   /** 1人の発言をすべて消した。絵は `undo` の操作で消す */
   | { type: 'erased'; by: number }
   | { type: 'people'; people: PersonInfo[] }
@@ -202,6 +206,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       const text = parseText(value.text, MAX_CHAT_LENGTH);
       return isId(value.id) && text !== null ? { type: 'chat', id: value.id, text } : null;
     }
+    case 'saved':
+      return { type: 'saved' };
     case 'people':
       return { type: 'people' };
     case 'ban': {

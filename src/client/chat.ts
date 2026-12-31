@@ -77,7 +77,7 @@ export function setUpChat(send: (message: ClientMessage) => void, nextId: () => 
       items.get(id)?.remove();
       items.delete(id);
     },
-    /** 1人の発言と、入退室の知らせを消す */
+    /** 1人の発言と、入退室や保存の知らせを消す */
     erase(by: number): void {
       for (const item of list.querySelectorAll(`[data-by="${by}"]`)) item.remove();
     },

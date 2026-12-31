@@ -303,7 +303,10 @@ function acceptConnection(shared: Shared, socket: WebSocket, visitor: Visitor): 
     else if (message?.type === 'op' && joined) submit(joined, message.op);
     else if (message?.type === 'live' && joined) relayLive(joined.room, message);
     else if (message?.type === 'chat' && joined) chat(joined, message);
-    else if (message?.type === 'report' && joined && options.adminPassword !== undefined) report(joined, message.text);
+    else if (message?.type === 'saved' && joined) {
+      // 絵は保存できているので、上限を超えた知らせは黙って捨てる
+      if (chatLimit.take()) joined.room.announceSaved(joined.author);
+    } else if (message?.type === 'report' && joined && options.adminPassword !== undefined) report(joined, message.text);
     else if (message?.type === 'admin' && !joined && !isAdmin) openAdmin(message.password);
     else if (message?.type === 'people' && joined?.admin) send(socket, { type: 'people', people: joined.room.people() });
     else if (message?.type === 'ban' && joined?.admin) ban(joined, message.by, message.erase);

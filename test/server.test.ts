@@ -74,6 +74,21 @@ test('続けて送りすぎた発言は断る', async () => {
   assert.ok(client.of('rejected').length > 0);
 });
 
+test('絵の保存を、本人を含む同じ部屋の全員に知らせ、続けて送りすぎた分は届けない', async () => {
+  const a = await join('save', 'あ');
+  const [b, other] = await Promise.all([join('save', 'い'), join('save-other')]);
+  a.send({ type: 'saved' });
+  for (const client of [a, b]) {
+    await client.until(() => client.of('saved').length === 1);
+    assert.deepEqual(client.of('saved')[0]!.member, { by: 0, name: 'あ', admin: false });
+  }
+  for (let i = 0; i < 20; i++) a.send({ type: 'saved' });
+  a.draw('after');
+  await b.until(() => b.ops().length === 1);
+  assert.ok(b.of('saved').length < 21);
+  assert.equal(other.of('saved').length, 0);
+});
+
 test('会話の履歴は直近200件を保持する', () => {
   const room = new Room(bakeNow);
   room.join(guest, () => {});

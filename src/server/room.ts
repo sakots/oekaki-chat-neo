@@ -161,6 +161,11 @@ export class Room {
     this.broadcast(JSON.stringify({ type: 'chat', chat }));
   }
 
+  announceSaved(by: number): void {
+    const { name, admin } = this.#people[by]!;
+    this.broadcast(JSON.stringify({ type: 'saved', member: { by, name, admin } } satisfies ServerMessage));
+  }
+
   person(by: number): Person | undefined {
     return this.#people[by];
   }

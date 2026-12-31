@@ -101,6 +101,9 @@ function setUpRoom(room: string): void {
       case 'chatRemoved':
         chat.remove(message.id);
         break;
+      case 'saved':
+        chat.notify(message.member, 'がキャンバスを保存しました');
+        break;
       case 'erased':
         chat.erase(message.by);
         break;
@@ -184,6 +187,7 @@ function setUpRoom(room: string): void {
   element('save-image').onclick = async () => {
     try {
       downloadPng(await board.toPng(), request.title);
+      connection?.send({ type: 'saved' });
     } catch {
       showNotice('画像を保存できませんでした。');
     }
