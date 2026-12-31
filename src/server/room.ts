@@ -2,7 +2,7 @@ import { MAX_LAYERS, isUndoable } from '../shared/op.ts';
 import type { Op } from '../shared/op.ts';
 import { Picture } from '../shared/picture.ts';
 import { WINDOW } from '../shared/protocol.ts';
-import type { ChatMessage, MemberInfo, PersonInfo, RoomInfo, RoomSettings, ServerMessage } from '../shared/protocol.ts';
+import type { BakedPicture, ChatMessage, MemberInfo, PersonInfo, RoomInfo, RoomSettings, ServerMessage } from '../shared/protocol.ts';
 import type { Bake } from './baker.ts';
 import { costOf } from './cost.ts';
 
@@ -25,6 +25,19 @@ export interface Person {
   /** 接続元のIP */
   address: string;
   admin: boolean;
+}
+
+/** 再起動の後に続けるための、部屋の記録 */
+export interface RoomRecord {
+  id: string;
+  settings: RoomSettings;
+  seq: number;
+  baked: BakedPicture | null;
+  entries: { op: Op; by: number; active: boolean }[];
+  layers: string[];
+  knownIds: string[];
+  people: (Person & { drewAt: number })[];
+  chats: ChatMessage[];
 }
 
 interface Entry {
@@ -56,8 +69,9 @@ export class Room {
   readonly #knownIds = new Set<string>();
   #chats: ChatMessage[] = [];
   #seq = 0;
-  /** 最後の人が退室した時刻 */
-  #emptySince = 0;
+  #version = 0;
+  /** 最後の人が退室した時刻。引き継いだ部屋では、引き継いだ時刻 */
+  #emptySince = performance.now();
   /** 古い操作を焼き込んだ絵を、送る形にしたもの */
   #baked: string | null = null;
   #baking = false;
@@ -67,6 +81,36 @@ export class Room {
   constructor(bake: Bake, settings: RoomSettings = { title: '', listed: true }) {
     this.#bake = bake;
     this.settings = settings;
+  }
+
+  static restore(bake: Bake, { settings, seq, baked, entries, layers, knownIds, people, chats }: RoomRecord): Room {
+    const room = new Room(bake, settings);
+    room.#seq = seq;
+    room.#baked = baked && JSON.stringify(baked);
+    for (const { op, by, active } of entries) room.#addEntry(op, JSON.stringify(op), by, active);
+    room.#layers.clear();
+    for (const id of layers) room.#layers.add(id);
+    for (const id of knownIds) room.#knownIds.add(id);
+    for (const person of people) room.#authors.set(person.session, room.#people.push(person) - 1);
+    room.#chats = chats;
+    for (const { text } of chats) room.#textLength += text.length * 2;
+    // 待ちが上限に達していると、新しい操作からは始まらない
+    void room.#bakeOldest();
+    return room;
+  }
+
+  /** 記録する内容が変わるたびに増える */
+  get version(): number {
+    return this.#version;
+  }
+
+  /** `RoomRecord` のJSON */
+  record(id: string): string {
+    const entries = this.#entries.map(({ json, by, active }) => `{"op":${json},"by":${by},"active":${active}}`).join();
+    const rest: Omit<RoomRecord, 'baked' | 'entries'> = {
+      id, settings: this.settings, seq: this.#seq, layers: [...this.#layers], knownIds: [...this.#knownIds], people: this.#people, chats: this.#chats,
+    };
+    return `{"baked":${this.#baked},"entries":[${entries}],${JSON.stringify(rest).slice(1)}`;
   }
 
   get memberCount(): number {
@@ -94,6 +138,7 @@ export class Room {
     const you = this.#authors.get(person.session) ?? this.#authors.size;
     this.#authors.set(person.session, you);
     this.#people[you] = { ...person, drewAt: this.#people[you]?.drewAt ?? 0 };
+    this.#version++;
     clearTimeout(this.#leaving.get(you));
     this.#present.add(you);
     const entries = this.#entries.map(({ json, by, active }) => `{"op":${json},"active":${active},"mine":${by === you}}`).join();
@@ -142,10 +187,10 @@ export class Room {
     if (person) person.drewAt = Date.now();
     const json = JSON.stringify(op);
     if (op.type !== 'undo' && op.type !== 'redo') {
-      this.#entries.push({ id: op.id, json, by, undoable: isUndoable(op), active: true, cost: costOf(op) });
-      this.#textLength += json.length;
-      if (this.#entries.length >= WINDOW + BATCH) void this.#bakeOldest();
+      this.#addEntry(op, json, by, true);
+      void this.#bakeOldest();
     }
+    this.#version++;
     this.broadcast(`{"type":"op","seq":${++this.#seq},"op":${json}}`);
     return undefined;
   }
@@ -156,6 +201,7 @@ export class Room {
     const { name, admin } = this.#people[by]!;
     const chat: ChatMessage = { id, name, text, at: Date.now(), by, admin };
     this.#chats.push(chat);
+    this.#version++;
     this.#textLength += chat.text.length * 2;
     if (this.#chats.length > MAX_CHATS) this.#textLength -= this.#chats.shift()!.text.length * 2;
     this.broadcast(JSON.stringify({ type: 'chat', chat }));
@@ -204,12 +250,18 @@ export class Room {
     for (const send of this.#members.keys()) if (send !== except) send(data);
   }
 
+  #addEntry(op: Op, json: string, by: number, active: boolean): void {
+    this.#entries.push({ id: op.id, json, by, undoable: isUndoable(op), active, cost: costOf(op) });
+    this.#textLength += json.length;
+  }
+
   #dropChats(isDropped: (chat: ChatMessage) => boolean): void {
     this.#chats = this.#chats.filter((chat) => {
       if (!isDropped(chat)) return true;
       this.#textLength -= chat.text.length * 2;
       return false;
     });
+    this.#version++;
   }
 
   #memberInfos(): MemberInfo[] {

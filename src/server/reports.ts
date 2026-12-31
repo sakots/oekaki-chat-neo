@@ -2,10 +2,15 @@ import type { Report } from '../shared/protocol.ts';
 
 const MAX_REPORTS = 100;
 
-/** 運営者への通報。直近の分だけを持ち、再起動しても残るようにログにも書く */
+/** 運営者への通報。直近の分だけを持ち、すべてをログに書く */
 export class Reports {
-  #reports: Report[] = [];
-  #nextId = 0;
+  #reports: Report[];
+  #nextId: number;
+
+  constructor(saved: Report[] = []) {
+    this.#reports = saved;
+    this.#nextId = (saved.at(-1)?.id ?? -1) + 1;
+  }
 
   get all(): readonly Report[] {
     return this.#reports;

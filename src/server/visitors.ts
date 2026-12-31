@@ -33,12 +33,13 @@ export class Visitors {
   readonly #maxConnections: number;
   readonly #maxPerAddress: number;
   /** 入室を断るIP */
-  readonly #bans = new Map<string, BanInfo>();
+  readonly #bans: Map<string, BanInfo>;
   #connections = 0;
 
-  constructor(maxConnections: number, maxPerAddress: number) {
+  constructor(maxConnections: number, maxPerAddress: number, bans: readonly BanInfo[] = []) {
     this.#maxConnections = maxConnections;
     this.#maxPerAddress = maxPerAddress;
+    this.#bans = new Map(bans.map((ban) => [ban.address, ban]));
   }
 
   /** 接続を1つ数える。上限に達していれば undefined を返す */

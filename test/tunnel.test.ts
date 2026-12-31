@@ -13,7 +13,7 @@ async function start(t: TestContext, env: Record<string, string>, script?: strin
   t.after(() => rm(bin, { recursive: true }));
   if (script) await writeFile(join(bin, 'cloudflared'), `#!${process.execPath}\n${script}`, { mode: 0o755 });
   const server = spawn(process.execPath, ['src/server/main.ts'], {
-    env: { PATH: script ? `${bin}${delimiter}${process.env.PATH}` : bin, PORT: '0', TUNNEL: 'cloudflare', ADMIN_PASSWORD: 'long enough password', ...env },
+    env: { PATH: script ? `${bin}${delimiter}${process.env.PATH}` : bin, PORT: '0', DATA_DIR: join(bin, 'data'), TUNNEL: 'cloudflare', ADMIN_PASSWORD: 'long enough password', ...env },
   });
   t.after(() => server.kill('SIGKILL'));
   let output = '';

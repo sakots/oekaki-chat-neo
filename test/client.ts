@@ -11,12 +11,16 @@ import type { ChatMessage, ServerMessage } from '../src/shared/protocol.ts';
 const servers: Server[] = [];
 export let port = 0;
 
-export async function listen(options: Partial<Options>): Promise<number> {
+export async function start(options: Partial<Options>) {
   const server = createServer(new URL('../src/client/', import.meta.url), { addressHeader: 'x-test-address', ...options });
   servers.push(server);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  return (server.address() as AddressInfo).port;
+  return { port: (server.address() as AddressInfo).port, stop: server.stop };
+}
+
+export async function listen(options: Partial<Options>): Promise<number> {
+  return (await start(options)).port;
 }
 
 before(async () => {

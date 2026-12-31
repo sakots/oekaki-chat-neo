@@ -12,11 +12,14 @@ import { RateLimit } from './rate-limit.ts';
 import { Reports } from './reports.ts';
 import { Room } from './room.ts';
 import type { Send } from './room.ts';
+import { Store } from './store.ts';
 import { Visitors, addressOf } from './visitors.ts';
 import type { Visitor } from './visitors.ts';
 
 const MAX_ROOMS = 50;
 const MAX_PAYLOAD = 64 * 1024;
+/** 変わった部屋を保存する間隔（ミリ秒）。強制的に止まったときに失う、最大の時間になる */
+const SAVE_INTERVAL = 30_000;
 
 export interface Options {
   /** 接続元のIPを読むヘッダー（小文字）。リバースプロキシの後ろで動かすときだけ指定する */
@@ -32,6 +35,8 @@ export interface Options {
   roomLifetime: number;
   /** 全部屋の絵・操作・会話に使うメモリの上限（バイト） */
   maxMemory: number;
+  /** 部屋と管理の記録を保存するフォルダー。無ければ保存しない */
+  dataDir?: string | undefined;
 }
 
 export const DEFAULTS: Options = {
@@ -79,13 +84,21 @@ interface Shared {
   bake: Bake;
   /** 送信待ちが多すぎるか */
   isBusy: () => boolean;
+  /** 変わった分を保存する */
+  save: () => Promise<void>;
 }
 
-export function createServer(clientDir: URL, change: Partial<Options> = {}): http.Server {
+/** `stop` は、接続を切り、変わった分を保存してから終わる */
+export function createServer(clientDir: URL, change: Partial<Options> = {}): http.Server & { stop: () => Promise<void> } {
   const options = { ...DEFAULTS, ...change };
-  const visitors = new Visitors(options.maxConnections, options.maxConnectionsPerAddress);
+  const store = options.dataDir === undefined ? undefined : new Store(options.dataDir);
+  const { bans, reports: savedReports } = store?.loadAdmin() ?? {};
+  const records = store?.loadRooms() ?? [];
+  const visitors = new Visitors(options.maxConnections, options.maxConnectionsPerAddress, bans);
+  const reports = new Reports(savedReports);
+  const baker = createBaker();
   const entered = new WeakMap<http.IncomingMessage, Visitor>();
-  const rooms = new Map<string, Room>();
+  const rooms = new Map(records.map((record) => [record.id, Room.restore(baker.bake, record)]));
   const server = http.createServer((request, response) => {
     if (request.url === '/rooms') sendRooms(rooms, response);
     else void serveFile(clientDir, request, response);
@@ -104,9 +117,9 @@ export function createServer(clientDir: URL, change: Partial<Options> = {}): htt
       respond(true);
     },
   });
-  const baker = createBaker();
   const isBusy = () => [...sockets.clients].reduce((sum, { bufferedAmount }) => sum + bufferedAmount, 0) > MAX_TOTAL_BUFFERED;
-  const shared: Shared = { options, visitors, rooms, members: new Set(), reports: new Reports(), bake: baker.bake, isBusy };
+  const save = async () => store?.save(rooms, () => ({ bans: visitors.bans, reports: reports.all }));
+  const shared: Shared = { options, visitors, rooms, members: new Set(), reports, bake: baker.bake, isBusy, save };
   const responding = new WeakSet<WebSocket>();
 
   sockets.on('connection', (socket, request) => {
@@ -127,15 +140,24 @@ export function createServer(clientDir: URL, change: Partial<Options> = {}): htt
       send(socket, { type: 'heartbeat' });
     }
   }, HEARTBEAT_INTERVAL);
+  const saving = setInterval(save, SAVE_INTERVAL);
   server.on('close', () => {
     clearInterval(heartbeat);
+    clearInterval(saving);
     baker.close();
   });
-  return server;
+
+  const stop = () => {
+    server.close();
+    // 先に切り、保存を始めた後の操作を受理しない
+    for (const socket of sockets.clients) socket.terminate();
+    return save();
+  };
+  return Object.assign(server, { stop });
 }
 
 function acceptConnection(shared: Shared, socket: WebSocket, visitor: Visitor): void {
-  const { options, visitors, rooms, members, reports, bake, isBusy } = shared;
+  const { options, visitors, rooms, members, reports, bake, isBusy, save } = shared;
   const { address } = visitor;
   const joinTimer = setTimeout(() => socket.terminate(), options.joinTimeout);
   const opLimit = new RateLimit(10, 120);
@@ -198,6 +220,7 @@ function acceptConnection(shared: Shared, socket: WebSocket, visitor: Visitor): 
     if (!room) return;
     rooms.delete(id);
     for (const member of [...members]) if (member.room === room) member.expel('運営者がこの部屋を削除しました。');
+    void save();
   };
 
   const report = ({ id, room, author }: Member, text: string) => {

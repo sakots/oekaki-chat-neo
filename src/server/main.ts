@@ -1,5 +1,6 @@
 import type { AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { MAX_PASSWORD_LENGTH } from '../shared/protocol.ts';
 import { DEFAULTS, createServer } from './server.ts';
 import { TUNNELS, openTunnel } from './tunnel.ts';
@@ -8,7 +9,7 @@ const MIN_PASSWORD_LENGTH = 12;
 const host = process.env.HOST || '127.0.0.1';
 const tunnel = tunnelFrom(process.env.TUNNEL);
 
-// src/server と dist/server のどちらから起動しても、同じ dist/client を指す
+// src/server と dist/server のどちらから起動しても、同じ dist/client と data を指す
 const hours = limitFrom('ROOM_LIFETIME_HOURS');
 const megabytes = limitFrom('MAX_MEMORY_MB');
 const server = createServer(new URL('../../dist/client/', import.meta.url), {
@@ -18,12 +19,19 @@ const server = createServer(new URL('../../dist/client/', import.meta.url), {
   adminPassword: adminPassword(),
   roomLifetime: hours === undefined ? DEFAULTS.roomLifetime : hours * 60 * 60 * 1000,
   maxMemory: megabytes === undefined ? DEFAULTS.maxMemory : megabytes * 1024 * 1024,
+  dataDir: process.env.DATA_DIR || fileURLToPath(new URL('../../data/', import.meta.url)),
 });
+// 端末と pnpm の両方から続けて届いても、保存の途中で終わらないように、すべて受ける。
+// process.exit() で終わると exit が起き、トンネルも閉じる
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(signal, async () => {
+    await server.stop();
+    process.exit();
+  });
+}
 server.listen(Number(process.env.PORT || 3000), host, () => {
   const { port } = server.address() as AddressInfo;
   if (tunnel) {
-    // 標準の動作では、シグナルで終わるときに exit が起きず、トンネルが残る
-    for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, () => process.exit());
     openTunnel(tunnel, `http://127.0.0.1:${port}`);
     return;
   }
