@@ -59,10 +59,11 @@ export class Room {
     return (this.#baked?.length ?? 0) + this.#textLength + (this.#authors.size + this.#knownIds.size) * 100;
   }
 
-  /** 誰もおらず、何も残っていないか、最後の人が退室してから `lifetime` ミリ秒が過ぎたか */
-  isDisposable(lifetime: number): boolean {
+  /** 最後の人が退室してから `lifetime` ミリ秒が過ぎたか。何も残っていない部屋では `unusedLifetime` を使う */
+  isDisposable(lifetime: number, unusedLifetime: number): boolean {
     if (this.#members.size > 0) return false;
-    return (this.#seq === 0 && this.#chats.length === 0) || performance.now() - this.#emptySince >= lifetime;
+    const isUnused = this.#seq === 0 && this.#chats.length === 0;
+    return performance.now() - this.#emptySince >= (isUnused ? unusedLifetime : lifetime);
   }
 
   /** 部屋の中での番号を返す。履歴を送ってから配信先に加える。途中で待たないので、間の操作や発言は抜けも重なりもしない */

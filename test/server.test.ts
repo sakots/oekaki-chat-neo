@@ -232,14 +232,15 @@ test('入室しない接続を閉じ、入室した接続は閉じない', async
   await active.until(() => active.ops().length === 1);
 });
 
-test('合言葉を設定したサーバーでは、部屋を作るときだけ合言葉を求める', async () => {
-  const to = await listen({ password: 'ひらけごま' });
+test('合言葉を設定したサーバーでは、部屋を作るときだけ合言葉を求め、使われる前の部屋も残す', async () => {
+  const to = await listen({ adminPassword: 'ひらけごま' });
   for (const password of ['', 'ちがう']) {
     const [answer] = (await join('p', 'n', 's', { to, password })).of('refused');
     assert.equal(answer?.needsPassword, true);
   }
   const owner = await join('p', 'n', 's', { to, password: 'ひらけごま' });
   assert.equal(owner.of('welcome').length, 1);
+  await owner.leave();
   assert.equal((await join('p', 'n', 's', { to })).of('welcome').length, 1);
 });
 
@@ -258,11 +259,11 @@ test('絵のある部屋は、誰もいないまま期限が過ぎたら破棄�
   room.join('s', member);
   room.submit(op('1'), 0);
   now += 5000;
-  assert.equal(room.isDisposable(100), false);
+  assert.equal(room.isDisposable(100, 0), false);
   room.leave(member);
-  assert.equal(room.isDisposable(100), false);
+  assert.equal(room.isDisposable(100, 0), false);
   now += 100;
-  assert.equal(room.isDisposable(100), true);
+  assert.equal(room.isDisposable(100, 0), true);
 });
 
 test('別のサイトからの接続を断る', async () => {

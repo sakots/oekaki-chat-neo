@@ -47,7 +47,7 @@ export interface HistoryEntry {
 }
 
 export type ClientMessage =
-  /** `session` は、入り直しても自分の操作を取り消せるようにする合言葉、`password` は部屋を作るための合言葉。他の人には送らない */
+  /** `session` は、入り直しても自分の操作を取り消せるようにする合言葉、`password` は運営者の合言葉（運営者でなければ空）。他の人には送らない */
   | { type: 'join'; room: string; name: string; session: string; password: string }
   | { type: 'op'; op: Op }
   | LiveMessage
@@ -63,7 +63,7 @@ export type ServerMessage =
   | { type: 'chat'; chat: ChatMessage }
   /** 操作か発言を1つ断った。接続は続く */
   | { type: 'rejected'; id: string; reason: string }
-  /** 接続を断った。この後に切断する。`needsPassword` は、部屋を作るのに正しい合言葉が要ることを表す */
+  /** 接続を断った。この後に切断する。`needsPassword` は、運営者の正しい合言葉が要ることを表す */
   | { type: 'refused'; reason: string; needsPassword?: boolean }
   | { type: 'heartbeat' };
 

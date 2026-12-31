@@ -16,6 +16,7 @@ import type { Visitor } from './visitors.ts';
 
 const MAX_ROOMS = 50;
 const MAX_PAYLOAD = 64 * 1024;
+
 export interface Options {
   /** 接続元のIPを読むヘッダー（小文字）。リバースプロキシの後ろで動かすときだけ指定する */
   addressHeader?: string | undefined;
@@ -24,8 +25,8 @@ export interface Options {
   maxConnectionsPerAddress: number;
   /** 接続してから入室するまでに待つ時間（ミリ秒） */
   joinTimeout: number;
-  /** 部屋を作るための合言葉。無ければ誰でも作れる */
-  password?: string | undefined;
+  /** 運営者の合言葉。無ければ、誰でも部屋を作れて、管理はできない */
+  adminPassword?: string | undefined;
   /** 誰もいない部屋を残す時間（ミリ秒） */
   roomLifetime: number;
   /** 全部屋の絵・操作・会話に使うメモリの上限（バイト） */
@@ -90,7 +91,7 @@ export function createServer(clientDir: URL, change: Partial<Options> = {}): htt
 
   const heartbeat = setInterval(() => {
     visitors.sweep();
-    for (const [id, room] of rooms) if (room.isDisposable(options.roomLifetime)) rooms.delete(id);
+    for (const [id, room] of rooms) if (room.isDisposable(options.roomLifetime, unusedLifetime(options))) rooms.delete(id);
     for (const socket of sockets.clients) {
       if (!responding.delete(socket)) {
         socket.terminate();
@@ -146,24 +147,29 @@ function acceptConnection(
   const join = ({ room: id, name, session, password }: Extract<ClientMessage, { type: 'join' }>) => {
     clearTimeout(joinTimer);
     if (!visitor.joins.take()) return refuse('続けて入室しすぎています。少し待ってから入室してください。');
+    const isAdmin = options.adminPassword !== undefined && isSameText(password, options.adminPassword);
+    if (options.adminPassword !== undefined && password !== '' && !isAdmin) return refuse('合言葉が違います。', true);
     if (isBusy()) return refuse('サーバーが混み合っています。少し待ってから入室してください。');
     let room = rooms.get(id);
     if (!room) {
-      if (options.password !== undefined && !isSameText(password, options.password)) {
-        return refuse(password === '' ? 'この部屋はまだありません。作るには合言葉が必要です。' : '合言葉が違います。', true);
+      if (options.adminPassword !== undefined && !isAdmin) {
+        return refuse('この部屋はありません。部屋を作れるのは運営者だけです。', true);
       }
       if (rooms.size >= MAX_ROOMS) return refuse('サーバーの部屋の数が上限に達しています。');
       if (isFull()) return refuse('サーバーの容量が上限に達しています。');
-      if (!visitor.creations.take()) return refuse('続けて部屋を作りすぎています。しばらく待ってから作ってください。');
+      if (!isAdmin && !visitor.creations.take()) return refuse('続けて部屋を作りすぎています。しばらく待ってから作ってください。');
       room = new Room(bake);
       rooms.set(id, room);
     }
-    if (room.memberCount >= MAX_MEMBERS) return refuse('この部屋は満員です。');
+    if (room.memberCount >= MAX_MEMBERS && !isAdmin) return refuse('この部屋は満員です。');
     joined = { id, name, room, author: room.join(session, deliver, welcome) };
   };
 
   const submit = ({ room, author }: { room: Room; author: number }, op: Op) => {
-    const reason = isFull() ? 'サーバーの容量が上限に達しているため、描けません。' : opLimit.take() && visitor.work.take(costOf(op)) ? room.submit(op, author) : '続けて操作しすぎているため、一部の操作を取り消しました。';
+    let reason: string | undefined;
+    if (isFull()) reason = 'サーバーの容量が上限に達しているため、描けません。';
+    else if (!opLimit.take() || !visitor.work.take(costOf(op))) reason = '続けて操作しすぎているため、一部の操作を取り消しました。';
+    else reason = room.submit(op, author);
     if (reason !== undefined) {
       send(socket, { type: 'rejected', id: op.id, reason });
       if (liveId === op.id) cancelLive(room);
@@ -208,8 +214,13 @@ function acceptConnection(
     if (!joined) return;
     joined.room.leave(deliver);
     cancelLive(joined.room);
-    if (joined.room.isDisposable(options.roomLifetime)) rooms.delete(joined.id);
+    if (joined.room.isDisposable(options.roomLifetime, unusedLifetime(options))) rooms.delete(joined.id);
   });
+}
+
+/** 何も残っていない部屋を残す時間。運営者が作った部屋は、使われる前に退室しても消さない */
+function unusedLifetime({ adminPassword, roomLifetime }: Options): number {
+  return adminPassword === undefined ? 0 : roomLifetime;
 }
 
 function send(socket: WebSocket, message: ServerMessage): void {

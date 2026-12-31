@@ -1,6 +1,8 @@
 import { networkInterfaces } from 'node:os';
+import { MAX_PASSWORD_LENGTH } from '../shared/protocol.ts';
 import { DEFAULTS, createServer } from './server.ts';
 
+const MIN_PASSWORD_LENGTH = 12;
 const host = process.env.HOST || '127.0.0.1';
 const port = Number(process.env.PORT || 3000);
 
@@ -11,7 +13,7 @@ const server = createServer(new URL('../../dist/client/', import.meta.url), {
   addressHeader: process.env.ADDRESS_HEADER?.toLowerCase(),
   maxConnections: limitFrom('MAX_CONNECTIONS') ?? DEFAULTS.maxConnections,
   maxConnectionsPerAddress: limitFrom('MAX_CONNECTIONS_PER_IP') ?? DEFAULTS.maxConnectionsPerAddress,
-  password: process.env.CREATE_PASSWORD || undefined,
+  adminPassword: adminPassword(),
   roomLifetime: hours === undefined ? DEFAULTS.roomLifetime : hours * 60 * 60 * 1000,
   maxMemory: megabytes === undefined ? DEFAULTS.maxMemory : megabytes * 1024 * 1024,
 });
@@ -21,6 +23,15 @@ server.listen(port, host, () => {
     console.log(`http://${address.includes(':') ? `[${address}]` : address}:${port}/`);
   }
 });
+
+/** 総当たりで見つかる短い合言葉では起動しない */
+function adminPassword(): string | undefined {
+  const password = process.env.ADMIN_PASSWORD || undefined;
+  if (password !== undefined && (password.length < MIN_PASSWORD_LENGTH || password.length > MAX_PASSWORD_LENGTH)) {
+    throw new Error(`ADMIN_PASSWORD は${MIN_PASSWORD_LENGTH}〜${MAX_PASSWORD_LENGTH}文字にしてください。`);
+  }
+  return password;
+}
 
 /** 書き間違えた値で上限がなくならないように、正の数でなければ起動しない */
 function limitFrom(name: string): number | undefined {
