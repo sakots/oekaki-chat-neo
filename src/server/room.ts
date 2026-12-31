@@ -64,7 +64,7 @@ export class Room {
   /** 操作と会話の文字列の長さの合計 */
   #textLength = 0;
 
-  constructor(bake: Bake, settings: RoomSettings = { title: '' }) {
+  constructor(bake: Bake, settings: RoomSettings = { title: '', listed: true }) {
     this.#bake = bake;
     this.settings = settings;
   }
@@ -97,7 +97,7 @@ export class Room {
     clearTimeout(this.#leaving.get(you));
     this.#present.add(you);
     const entries = this.#entries.map(({ json, by, active }) => `{"op":${json},"active":${active},"mine":${by === you}}`).join();
-    welcome(`{"type":"welcome","title":${JSON.stringify(this.settings.title)},"seq":${this.#seq},"baked":${this.#baked},"entries":[${entries}],"chats":${JSON.stringify(this.#chats)},"you":${you},"members":${JSON.stringify(this.#memberInfos())},"admin":${person.admin},"moderated":${moderated}}`);
+    welcome(`{"type":"welcome","title":${JSON.stringify(this.settings.title)},"listed":${this.settings.listed},"seq":${this.#seq},"baked":${this.#baked},"entries":[${entries}],"chats":${JSON.stringify(this.#chats)},"you":${you},"members":${JSON.stringify(this.#memberInfos())},"admin":${person.admin},"moderated":${moderated}}`);
     this.#members.set(member, you);
     this.#announceMembers(member);
     return you;

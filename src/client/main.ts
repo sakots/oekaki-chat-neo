@@ -69,11 +69,12 @@ function setUpRoom(room: string): void {
         entry.hidden = true;
         roomView.hidden = false;
         board.restore(picture, message);
-        request.title = message.title;
-        roomSettings.keep(room, { title: message.title });
-        roomTitle.textContent = message.title;
-        roomTitle.hidden = message.title === '';
-        document.title = message.title === '' ? '絵チャNEO' : `${message.title} - 絵チャNEO`;
+        const { title, listed } = message;
+        Object.assign(request, { title, listed });
+        roomSettings.keep(room, { title, listed });
+        roomTitle.textContent = title;
+        roomTitle.hidden = title === '';
+        document.title = title === '' ? '絵チャNEO' : `${title} - 絵チャNEO`;
         if (message.admin) adminPassword.keep(passwordInput.value);
         chat.restore(message.chats, message.admin);
         you = message.you;

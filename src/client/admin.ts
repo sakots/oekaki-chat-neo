@@ -46,8 +46,8 @@ export function setUpAdmin(): void {
     const time = (at: number) => new Date(at).toLocaleString('ja-JP');
     fill('admin-reports', '通報はありません。', message.reports.toReversed().map(({ id, at, room, name, by, text }) =>
       row([roomLink(room, titleOf(room)), ` ${time(at)} ${name} #${by}「${text}」`], '済みにする', () => send({ type: 'dismissReport', id }))));
-    fill('admin-rooms', '部屋はありません。', message.rooms.map(({ id, title, members, ops, chats }) =>
-      row([roomLink(id, title), ` ${members}人・操作${ops}回・発言${chats}件`], '削除', () => {
+    fill('admin-rooms', '部屋はありません。', message.rooms.map(({ id, title, listed, members, ops, chats }) =>
+      row([roomLink(id, title), ` ${members}人・操作${ops}回・発言${chats}件${listed ? '' : '・一覧に出さない'}`], '削除', () => {
         if (confirm(`部屋「${title || id}」を、絵と会話ごと削除しますか？ 元に戻せません。`)) send({ type: 'closeRoom', room: id });
       })));
     fill('admin-bans', '入室を禁止しているIPはありません。', message.bans.map(({ address, name, room, until }) =>

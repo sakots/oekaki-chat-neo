@@ -206,7 +206,7 @@ function acceptConnection(shared: Shared, socket: WebSocket, visitor: Visitor): 
     send(socket, { type: 'notice', text: '運営者に通報しました。' });
   };
 
-  const join = ({ room: id, name, session, password, title }: Extract<ClientMessage, { type: 'join' }>) => {
+  const join = ({ room: id, name, session, password, title, listed }: Extract<ClientMessage, { type: 'join' }>) => {
     clearTimeout(joinTimer);
     if (!visitor.joins.take()) return refuse('続けて入室しすぎています。少し待ってから入室してください。');
     if (options.adminPassword !== undefined && password !== '' && !logIn(password)) return;
@@ -220,7 +220,7 @@ function acceptConnection(shared: Shared, socket: WebSocket, visitor: Visitor): 
       if (rooms.size >= MAX_ROOMS) return refuse('サーバーの部屋の数が上限に達しています。');
       if (isFull()) return refuse('サーバーの容量が上限に達しています。');
       if (!isAdmin && !visitor.creations.take()) return refuse('続けて部屋を作りすぎています。しばらく待ってから作ってください。');
-      room = new Room(bake, { title });
+      room = new Room(bake, { title, listed });
       rooms.set(id, room);
     }
     if (room.memberCount >= MAX_MEMBERS && !isAdmin) return refuse('この部屋は満員です。');
@@ -349,7 +349,9 @@ function isSameOrigin({ headers: { origin, host } }: http.IncomingMessage): bool
 }
 
 function sendRooms(rooms: ReadonlyMap<string, Room>, response: http.ServerResponse): void {
-  const list: ListedRoom[] = [...rooms].map(([id, { settings, memberCount }]) => ({ id, title: settings.title, members: memberCount }));
+  const list: ListedRoom[] = [...rooms]
+    .filter(([, { settings }]) => settings.listed)
+    .map(([id, { settings, memberCount }]) => ({ id, title: settings.title, members: memberCount }));
   list.sort((a, b) => b.members - a.members);
   response.writeHead(200, { ...HEADERS, 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(list));
 }

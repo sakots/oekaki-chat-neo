@@ -7,6 +7,7 @@ import { roomSettings } from './room-settings.ts';
 export function setUpCreateRoom(button: HTMLElement): void {
   const dialog = element<HTMLDialogElement>('create');
   const titleInput = element<HTMLInputElement>('create-title');
+  const listedInput = element<HTMLInputElement>('create-listed');
 
   button.onclick = () => dialog.showModal();
   element('cancel-create').onclick = () => dialog.close();
@@ -21,7 +22,7 @@ export function setUpCreateRoom(button: HTMLElement): void {
       return;
     }
     const room = randomId();
-    roomSettings.keep(room, { title });
+    roomSettings.keep(room, { title, listed: listedInput.checked });
     location.assign(`/room/${room}`);
   };
 }

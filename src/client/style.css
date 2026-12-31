@@ -136,6 +136,11 @@ button:disabled {
   color: var(--accent);
 }
 
+#create-form p {
+  margin: 0;
+  font-size: 13px;
+}
+
 dialog {
   width: min(420px, calc(100vw - 32px));
   border: 1px solid var(--line);

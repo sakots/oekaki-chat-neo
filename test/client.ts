@@ -81,10 +81,10 @@ export class Client {
 
 let sessions = 0;
 
-export async function join(room: string, name = '名前', session = `session-${sessions++}`, { headers = {}, to = port, password = '', title = '' } = {}) {
+export async function join(room: string, name = '名前', session = `session-${sessions++}`, { headers = {}, to = port, password = '', title = '', listed = true } = {}) {
   const client = new Client(headers, to);
   await once(client.socket, 'open');
-  client.send({ type: 'join', room, name, session, password, title });
+  client.send({ type: 'join', room, name, session, password, title, listed });
   await client.until(() => client.received.length > 0);
   return client;
 }

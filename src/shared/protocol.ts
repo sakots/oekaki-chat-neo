@@ -46,6 +46,8 @@ export interface PersonInfo extends MemberInfo {
 export interface RoomSettings {
   /** 部屋の名前。付けなければ空 */
   title: string;
+  /** トップページの一覧に出すか */
+  listed: boolean;
 }
 
 /** トップページの一覧に出す部屋。誰でも読める */
@@ -57,6 +59,7 @@ export interface ListedRoom {
 
 /** 管理画面に出す部屋 */
 export interface RoomInfo extends ListedRoom {
+  listed: boolean;
   /** これまでの操作の数 */
   ops: number;
   chats: number;
@@ -179,10 +182,10 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   switch (value.type) {
     case 'join': {
       const name = parseText(value.name, MAX_NAME_LENGTH);
-      const { room, session, password } = value;
+      const { room, session, password, listed } = value;
       const title = value.title === '' ? '' : parseText(value.title, MAX_TITLE_LENGTH);
-      if (!isPassword(password) || title === null) return null;
-      return isRoomId(room) && name !== null && isId(session) ? { type: 'join', room, name, session, password, title } : null;
+      if (!isPassword(password) || title === null || typeof listed !== 'boolean') return null;
+      return isRoomId(room) && name !== null && isId(session) ? { type: 'join', room, name, session, password, title, listed } : null;
     }
     case 'op': {
       const op = parseOp(value.op);
