@@ -6,6 +6,7 @@ import { setUpBoard, unpackPicture } from './board.ts';
 import { setUpChat } from './chat.ts';
 import { Connection } from './connection.ts';
 import { element } from './dom.ts';
+import { downloadPng } from './download.ts';
 import { randomId } from './id.ts';
 import { setUpLobby } from './lobby.ts';
 import { missing, setUpMembers } from './members.ts';
@@ -179,6 +180,14 @@ function setUpRoom(room: string): void {
   addEventListener('pageshow', ({ persisted }) => {
     if (persisted) connection?.reconnect();
   });
+
+  element('save-image').onclick = async () => {
+    try {
+      downloadPng(await board.toPng(), request.title);
+    } catch {
+      showNotice('画像を保存できませんでした。');
+    }
+  };
 
   reportButton.onclick = () => reportDialog.showModal();
   element<HTMLFormElement>('report-form').onsubmit = (event) => {

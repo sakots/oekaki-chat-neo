@@ -243,6 +243,14 @@ export function setUpBoard(send: (message: ClientMessage) => void, nextId: () =>
       timeline.extend(id, points);
     },
     cancelLive: (id: string) => timeline.cancel(id),
+    /** 今見えている絵のPNG */
+    toPng(): Promise<Blob> {
+      // まだ画面に出していない変更も含める
+      render();
+      return new Promise((resolve, reject) => {
+        canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('PNGを作れません'))), 'image/png');
+      });
+    },
     disable(): void {
       finishStroke();
       online = false;
