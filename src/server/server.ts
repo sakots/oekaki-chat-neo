@@ -7,9 +7,27 @@ import type { ClientMessage, LiveMessage, ServerMessage } from '../shared/protoc
 import { RateLimit } from './rate-limit.ts';
 import { Room } from './room.ts';
 import type { Send } from './room.ts';
+import { Visitors, addressOf } from './visitors.ts';
+import type { Visitor } from './visitors.ts';
 
 const MAX_ROOMS = 50;
 const MAX_PAYLOAD = 64 * 1024;
+export interface Options {
+  /** 接続元のIPを読むヘッダー（小文字）。リバースプロキシの後ろで動かすときだけ指定する */
+  addressHeader?: string | undefined;
+  /** 同時接続数の、全体と接続元ごとの上限 */
+  maxConnections: number;
+  maxConnectionsPerAddress: number;
+  /** 接続してから入室するまでに待つ時間（ミリ秒） */
+  joinTimeout: number;
+}
+
+export const DEFAULTS: Options = {
+  maxConnections: 300,
+  maxConnectionsPerAddress: 20,
+  joinTimeout: 10_000,
+};
+
 /** 送信待ちがこれを超えた接続は切り、再接続で同期させる。履歴の一括送信より大きくする */
 const MAX_BUFFERED = 32 * 1024 * 1024;
 
@@ -24,7 +42,10 @@ const HEADERS = {
   'X-Content-Type-Options': 'nosniff',
 };
 
-export function createServer(clientDir: URL): http.Server {
+export function createServer(clientDir: URL, change: Partial<Options> = {}): http.Server {
+  const options = { ...DEFAULTS, ...change };
+  const visitors = new Visitors(options.maxConnections, options.maxConnectionsPerAddress);
+  const entered = new WeakMap<http.IncomingMessage, Visitor>();
   const server = http.createServer((request, response) => {
     void serveFile(clientDir, request, response);
   });
@@ -32,18 +53,27 @@ export function createServer(clientDir: URL): http.Server {
     server,
     path: '/ws',
     maxPayload: MAX_PAYLOAD,
-    verifyClient: ({ req }: { req: http.IncomingMessage }) => isSameOrigin(req),
+    verifyClient: ({ req }: { req: http.IncomingMessage }, respond: (accept: boolean, status?: number) => void) => {
+      if (!isSameOrigin(req)) return respond(false, 401);
+      const visitor = visitors.enter(addressOf(req, options.addressHeader));
+      if (!visitor) return respond(false, 429);
+      entered.set(req, visitor);
+      // 接続が成立する前に切れても数え漏らさないように、WebSocketではなく元のソケットで数える
+      req.socket.once('close', () => visitors.leave(visitor));
+      respond(true);
+    },
   });
   const rooms = new Map<string, Room>();
   const responding = new WeakSet<WebSocket>();
 
-  sockets.on('connection', (socket) => {
+  sockets.on('connection', (socket, request) => {
     responding.add(socket);
     socket.on('pong', () => responding.add(socket));
-    acceptConnection(rooms, socket);
+    acceptConnection(rooms, socket, entered.get(request)!, options);
   });
 
   const heartbeat = setInterval(() => {
+    visitors.sweep();
     for (const socket of sockets.clients) {
       if (!responding.delete(socket)) {
         socket.terminate();
@@ -57,7 +87,8 @@ export function createServer(clientDir: URL): http.Server {
   return server;
 }
 
-function acceptConnection(rooms: Map<string, Room>, socket: WebSocket): void {
+function acceptConnection(rooms: Map<string, Room>, socket: WebSocket, visitor: Visitor, { joinTimeout }: Options): void {
+  const joinTimer = setTimeout(() => socket.terminate(), joinTimeout);
   const opLimit = new RateLimit(10, 120);
   const liveLimit = new RateLimit(60, 600);
   const chatLimit = new RateLimit(1, 10);
@@ -77,6 +108,8 @@ function acceptConnection(rooms: Map<string, Room>, socket: WebSocket): void {
   };
 
   const join = ({ room: id, name, session }: Extract<ClientMessage, { type: 'join' }>) => {
+    clearTimeout(joinTimer);
+    if (!visitor.joins.take()) return refuse('続けて入室しすぎています。少し待ってから入室してください。');
     let room = rooms.get(id);
     if (!room) {
       if (rooms.size >= MAX_ROOMS) return refuse('サーバーの部屋の数が上限に達しています。');
@@ -129,6 +162,7 @@ function acceptConnection(rooms: Map<string, Room>, socket: WebSocket): void {
   // 大きすぎる受信などの後始末は close で行う。未処理の error でサーバーを止めない
   socket.on('error', () => {});
   socket.on('close', () => {
+    clearTimeout(joinTimer);
     if (!joined) return;
     joined.room.leave(deliver);
     cancelLive(joined.room);

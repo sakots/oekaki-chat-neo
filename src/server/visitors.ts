@@ -1,0 +1,66 @@
+import type { IncomingMessage } from 'node:http';
+import { isIPv6 } from 'node:net';
+import { RateLimit } from './rate-limit.ts';
+
+/** 1つの接続元。接続を切ってつなぎ直しても、制限を引き継ぐ */
+export class Visitor {
+  readonly address: string;
+  connections = 0;
+  readonly joins = new RateLimit(0.5, 20);
+
+  constructor(address: string) {
+    this.address = address;
+  }
+
+  get isForgettable(): boolean {
+    return this.connections === 0 && this.joins.isFull;
+  }
+}
+
+/** 接続中か、制限が残っている接続元 */
+export class Visitors {
+  readonly #visitors = new Map<string, Visitor>();
+  readonly #maxConnections: number;
+  readonly #maxPerAddress: number;
+  #connections = 0;
+
+  constructor(maxConnections: number, maxPerAddress: number) {
+    this.#maxConnections = maxConnections;
+    this.#maxPerAddress = maxPerAddress;
+  }
+
+  /** 接続を1つ数える。上限に達していれば undefined を返す */
+  enter(address: string): Visitor | undefined {
+    const visitor = this.#visitors.get(address) ?? new Visitor(address);
+    if (this.#connections >= this.#maxConnections || visitor.connections >= this.#maxPerAddress) return undefined;
+    this.#visitors.set(address, visitor);
+    this.#connections++;
+    visitor.connections++;
+    return visitor;
+  }
+
+  leave(visitor: Visitor): void {
+    this.#connections--;
+    visitor.connections--;
+  }
+
+  /** 覚えておく必要がなくなった接続元を忘れる */
+  sweep(): void {
+    for (const [address, visitor] of this.#visitors) if (visitor.isForgettable) this.#visitors.delete(address);
+  }
+}
+
+/** 接続元のIP。`header` はリバースプロキシが付けるヘッダーの名前 */
+export function addressOf({ headers, socket }: IncomingMessage, header: string | undefined): string {
+  // 前の方の値は利用者が付けられるので、直前のプロキシが加えた最後の値だけを信じる
+  const forwarded = header && String(headers[header] ?? '').split(',').at(-1)!.trim();
+  const address = (forwarded || socket.remoteAddress || '').replace(/^::ffff:(?=[\d.]+$)/i, '');
+  return isIPv6(address) ? networkOf(address) : address;
+}
+
+/** IPv6アドレスの上位64ビット。1人が /64 をまるごと使えることが多い */
+function networkOf(address: string): string {
+  const [head, tail] = address.split('::').map((part) => (part === '' ? [] : part.split(':')));
+  const groups = tail ? [...head!, ...Array<string>(Math.max(0, 8 - head!.length - tail.length)).fill('0'), ...tail] : head!;
+  return groups.slice(0, 4).map((group) => parseInt(group, 16).toString(16)).join(':');
+}

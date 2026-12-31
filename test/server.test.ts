@@ -1,28 +1,36 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, before, test } from 'node:test';
 import { inflateSync } from 'node:zlib';
 import { WebSocket } from 'ws';
 import { Room } from '../src/server/room.ts';
 import { createServer } from '../src/server/server.ts';
+import type { Options } from '../src/server/server.ts';
 import type { Op, PictureOp, StrokeOp } from '../src/shared/op.ts';
 import { Picture } from '../src/shared/picture.ts';
 import { MAX_MEMBERS, WINDOW } from '../src/shared/protocol.ts';
 import type { ChatMessage, ServerMessage } from '../src/shared/protocol.ts';
 import { createRandom, randomOp } from './random-ops.ts';
 
-const server = createServer(new URL('../src/client/', import.meta.url));
+const servers: Server[] = [];
 let port = 0;
 
-before(async () => {
+async function listen(options: Partial<Options>): Promise<number> {
+  const server = createServer(new URL('../src/client/', import.meta.url), { addressHeader: 'x-test-address', ...options });
+  servers.push(server);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  port = (server.address() as AddressInfo).port;
+  return (server.address() as AddressInfo).port;
+}
+
+before(async () => {
+  port = await listen({});
 });
 after(() => {
   for (const client of Client.all) client.socket.terminate();
-  server.close();
+  for (const server of servers) server.close();
 });
 
 const style = { layer: '0', tool: 0, draw: 0, color: '#000000', alpha: 255, size: 4, mask: null, texture: 0 };
@@ -35,8 +43,9 @@ class Client {
   readonly received: ServerMessage[] = [];
   readonly socket: WebSocket;
 
-  constructor(headers = {}) {
-    this.socket = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers });
+  /** 標準では、接続ごとに別の接続元とする */
+  constructor(headers = {}, to = port) {
+    this.socket = new WebSocket(`ws://127.0.0.1:${to}/ws`, { headers: { 'x-test-address': `client-${Client.all.length}`, ...headers } });
     this.socket.on('message', (data) => this.received.push(JSON.parse(String(data))));
     this.socket.on('error', () => {});
     Client.all.push(this);
@@ -197,6 +206,27 @@ test('定員を超えた入室を断る', async () => {
   await Promise.all(Array.from({ length: MAX_MEMBERS }, () => join('crowd')));
   const extra = await join('crowd');
   assert.equal(extra.received[0]?.type, 'refused');
+});
+
+test('1つの接続元の接続が上限に達しても、別の接続元は接続でき、切断すると空く', async () => {
+  const to = await listen({ maxConnectionsPerAddress: 2 });
+  const from = (address: string) => new Client({ 'x-test-address': address }, to);
+  const [first, second] = [from('a'), from('a')];
+  await Promise.all([once(first.socket, 'open'), once(second.socket, 'open')]);
+  await assert.rejects(once(from('a').socket, 'open'), /429/);
+  await once(from('b').socket, 'open');
+  await first.leave();
+  await once(from('a').socket, 'open');
+});
+
+test('入室しない接続を閉じ、入室した接続は閉じない', async () => {
+  const to = await listen({ joinTimeout: 100 });
+  const [idle, active] = [new Client({}, to), new Client({}, to)];
+  await Promise.all([once(idle.socket, 'open'), once(active.socket, 'open')]);
+  active.send({ type: 'join', room: 'r', name: 'n', session: 's' });
+  await once(idle.socket, 'close', { signal: AbortSignal.timeout(5000) });
+  active.draw('a');
+  await active.until(() => active.ops().length === 1);
 });
 
 test('別のサイトからの接続を断る', async () => {
