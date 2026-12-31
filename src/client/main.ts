@@ -1,5 +1,5 @@
 import { MAX_NAME_LENGTH, isRoomId } from '../shared/protocol.ts';
-import type { MemberInfo, ServerMessage } from '../shared/protocol.ts';
+import type { ClientMessage, MemberInfo, ServerMessage } from '../shared/protocol.ts';
 import { adminPassword } from './admin-password.ts';
 import { setUpAdmin } from './admin.ts';
 import { setUpBoard, unpackPicture } from './board.ts';
@@ -10,6 +10,7 @@ import { randomId } from './id.ts';
 import { setUpLobby } from './lobby.ts';
 import { missing, setUpMembers } from './members.ts';
 import { setUpPeople } from './people.ts';
+import { roomSettings } from './room-settings.ts';
 
 const NAME_KEY = 'oekaki-chat-neo:name';
 
@@ -34,6 +35,7 @@ function setUpRoom(room: string): void {
   const passwordField = element('password-field');
   const passwordInput = element<HTMLInputElement>('password');
   const roomView = element('room');
+  const roomTitle = element('room-title');
   const status = element('status');
   const reportButton = element('open-report');
   const reportDialog = element<HTMLDialogElement>('report');
@@ -44,6 +46,8 @@ function setUpRoom(room: string): void {
   const nextId = () => `${pageId}-${messageCount++}`;
 
   let connection: Connection | undefined;
+  /** つなぐたびに送る、部屋の設定を含む要求 */
+  let request: Extract<ClientMessage, { type: 'join' }>;
   let noticeTimer = 0;
   /** 接続をやり直すたびに変わる番号 */
   let visits = 0;
@@ -65,6 +69,11 @@ function setUpRoom(room: string): void {
         entry.hidden = true;
         roomView.hidden = false;
         board.restore(picture, message);
+        request.title = message.title;
+        roomSettings.keep(room, { title: message.title });
+        roomTitle.textContent = message.title;
+        roomTitle.hidden = message.title === '';
+        document.title = message.title === '' ? '絵チャNEO' : `${message.title} - 絵チャNEO`;
         if (message.admin) adminPassword.keep(passwordInput.value);
         chat.restore(message.chats, message.admin);
         you = message.you;
@@ -160,9 +169,8 @@ function setUpRoom(room: string): void {
     localStorage.setItem(NAME_KEY, name);
     entryError.textContent = '';
     enter.disabled = true;
-    connection = new Connection(
-      { type: 'join', room, name, session: sessionOf(room), password: passwordInput.value }, receive, disconnected,
-    );
+    request = { type: 'join', room, name, session: sessionOf(room), password: passwordInput.value, ...roomSettings.get(room) };
+    connection = new Connection(request, receive, disconnected);
   };
 
   // ブラウザは離れたページを「戻る」用に残し、接続も続くことがあるので、自分で閉じる

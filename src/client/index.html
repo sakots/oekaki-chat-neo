@@ -52,6 +52,17 @@
     </form>
   </main>
 
+  <dialog id="create" aria-label="部屋を作る">
+    <form id="create-form">
+      <label for="create-title">部屋の名前（30文字まで、省略できます）</label>
+      <input id="create-title" autocomplete="off">
+      <div>
+        <button id="cancel-create" type="button">やめる</button>
+        <button class="primary" type="submit">作る</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="room" hidden>
     <main class="NEO">
       <div id="neo-container"><canvas id="neo-canvas" aria-label="お絵かきキャンバス"></canvas></div>
@@ -63,6 +74,7 @@
       </div>
     </main>
     <aside aria-label="チャット">
+      <h1 id="room-title" hidden></h1>
       <details id="members">
         <summary>参加者 <span id="member-count"></span></summary>
         <ul id="member-list"></ul>

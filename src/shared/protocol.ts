@@ -3,6 +3,7 @@ import type { LineStyle, Op, PictureOp } from './op.ts';
 import type { LayerState } from './picture.ts';
 
 export const MAX_NAME_LENGTH = 20;
+export const MAX_TITLE_LENGTH = 30;
 export const MAX_CHAT_LENGTH = 500;
 export const MAX_PASSWORD_LENGTH = 100;
 export const MAX_MEMBERS = 30;
@@ -41,8 +42,15 @@ export interface PersonInfo extends MemberInfo {
   drewAt: number;
 }
 
+/** 部屋を作るときに決めること */
+export interface RoomSettings {
+  /** 部屋の名前。付けなければ空 */
+  title: string;
+}
+
 /** トップページの一覧に出す部屋。誰でも読める */
 export interface ListedRoom {
+  title: string;
   id: string;
   members: number;
 }
@@ -100,8 +108,8 @@ export interface HistoryEntry {
 }
 
 export type ClientMessage =
-  /** `session` は、入り直しても自分の操作を取り消せるようにする合言葉、`password` は運営者の合言葉（運営者でなければ空）。他の人には送らない */
-  | { type: 'join'; room: string; name: string; session: string; password: string }
+  /** `session` は、入り直しても自分の操作を取り消せるようにする合言葉、`password` は運営者の合言葉（運営者でなければ空）。他の人には送らない。部屋の設定は、部屋を新しく作るときだけ使う */
+  | { type: 'join'; room: string; name: string; session: string; password: string } & RoomSettings
   | { type: 'op'; op: Op }
   | LiveMessage
   | { type: 'chat'; id: string; text: string }
@@ -120,7 +128,7 @@ export type ClientMessage =
 
 export type ServerMessage =
   /** `baked` に `entries` の有効な操作を順に適用すると今の絵になる。`seq` は最後の操作の連番、`you` は受け取る人の番号 */
-  | {
+  | RoomSettings & {
     type: 'welcome'; seq: number; baked: BakedPicture | null; entries: HistoryEntry[]; chats: ChatMessage[];
     you: number; members: MemberInfo[]; admin: boolean; moderated: boolean;
   }
@@ -172,8 +180,9 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case 'join': {
       const name = parseText(value.name, MAX_NAME_LENGTH);
       const { room, session, password } = value;
-      if (!isPassword(password)) return null;
-      return isRoomId(room) && name !== null && isId(session) ? { type: 'join', room, name, session, password } : null;
+      const title = value.title === '' ? '' : parseText(value.title, MAX_TITLE_LENGTH);
+      if (!isPassword(password) || title === null) return null;
+      return isRoomId(room) && name !== null && isId(session) ? { type: 'join', room, name, session, password, title } : null;
     }
     case 'op': {
       const op = parseOp(value.op);

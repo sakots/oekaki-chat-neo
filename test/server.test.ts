@@ -96,7 +96,7 @@ test('別の部屋には描画も会話も届かない', async () => {
 });
 
 test('不正なデータを送った接続を閉じる', async () => {
-  const invalid = ['{', { type: 'op', op: op('bad', { size: 999 }) }, { type: 'join', room: 'other', name: 'n', session: 's', password: '' }];
+  const invalid = ['{', { type: 'op', op: op('bad', { size: 999 }) }, { type: 'join', room: 'other', name: 'n', session: 's', password: '', title: '' }];
   for (const message of invalid) {
     const client = await join('invalid');
     client.send(message);
@@ -143,7 +143,7 @@ test('入室しない接続を閉じ、入室した接続は閉じない', async
   const to = await listen({ joinTimeout: 100 });
   const [idle, active] = [new Client({}, to), new Client({}, to)];
   await Promise.all([once(idle.socket, 'open'), once(active.socket, 'open')]);
-  active.send({ type: 'join', room: 'r', name: 'n', session: 's', password: '' });
+  active.send({ type: 'join', room: 'r', name: 'n', session: 's', password: '', title: '' });
   await once(idle.socket, 'close', { signal: AbortSignal.timeout(5000) });
   active.draw('a');
   await active.until(() => active.ops().length === 1);
@@ -356,14 +356,14 @@ test('レイヤーの枚数を1〜10枚に保つ', () => {
   assert.ok(room.submit({ type: 'remove', id: 'last', layer: 'l7' }, 1));
 });
 
-test('部屋の一覧は、IDと人数だけを、人数の多い順に返す', async () => {
+test('部屋の一覧は、ID・人数・名前だけを、人数の多い順に返し、名前は作った後に変わらない', async () => {
   const to = await listen({});
   const list = async () => (await fetch(`http://127.0.0.1:${to}/rooms`)).json();
   assert.deepEqual(await list(), []);
   await join('one', 'n', 's', { to });
-  await join('two', 'n', 'a', { to });
-  await join('two', 'n', 'b', { to });
-  assert.deepEqual(await list(), [{ id: 'two', members: 2 }, { id: 'one', members: 1 }]);
+  await join('two', 'n', 'a', { to, title: '二つ目' });
+  assert.equal((await join('two', 'n', 'b', { to, title: '別の名前' })).of('welcome')[0]?.title, '二つ目');
+  assert.deepEqual(await list(), [{ id: 'two', title: '二つ目', members: 2 }, { id: 'one', title: '', members: 1 }]);
 });
 
 test('部屋のURLで画面を返し、知らないURLは404にする', async () => {

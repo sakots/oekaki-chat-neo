@@ -1,8 +1,8 @@
 import type { ClientMessage, ServerMessage } from '../shared/protocol.ts';
 import { adminPassword } from './admin-password.ts';
 import { Connection } from './connection.ts';
+import { setUpCreateRoom } from './create-room.ts';
 import { element, fill, roomLink } from './dom.ts';
-import { randomId } from './id.ts';
 
 const REFRESH_INTERVAL = 3000;
 
@@ -42,15 +42,16 @@ export function setUpAdmin(): void {
     const text = JSON.stringify(message);
     if (text === shown) return;
     shown = text;
+    const titleOf = (room: string) => message.rooms.find(({ id }) => id === room)?.title ?? '';
     const time = (at: number) => new Date(at).toLocaleString('ja-JP');
     fill('admin-reports', '通報はありません。', message.reports.toReversed().map(({ id, at, room, name, by, text }) =>
-      row([roomLink(room), ` ${time(at)} ${name} #${by}「${text}」`], '済みにする', () => send({ type: 'dismissReport', id }))));
-    fill('admin-rooms', '部屋はありません。', message.rooms.map(({ id, members, ops, chats }) =>
-      row([roomLink(id), ` ${members}人・操作${ops}回・発言${chats}件`], '削除', () => {
-        if (confirm(`部屋 ${id} を、絵と会話ごと削除しますか？ 元に戻せません。`)) send({ type: 'closeRoom', room: id });
+      row([roomLink(room, titleOf(room)), ` ${time(at)} ${name} #${by}「${text}」`], '済みにする', () => send({ type: 'dismissReport', id }))));
+    fill('admin-rooms', '部屋はありません。', message.rooms.map(({ id, title, members, ops, chats }) =>
+      row([roomLink(id, title), ` ${members}人・操作${ops}回・発言${chats}件`], '削除', () => {
+        if (confirm(`部屋「${title || id}」を、絵と会話ごと削除しますか？ 元に戻せません。`)) send({ type: 'closeRoom', room: id });
       })));
     fill('admin-bans', '入室を禁止しているIPはありません。', message.bans.map(({ address, name, room, until }) =>
-      row([`${address}（${name}、部屋 ${room}、${time(until)} まで）`], '解除', () => send({ type: 'unban', address }))));
+      row([`${address}（${name}、部屋「${titleOf(room) || room}」、${time(until)} まで）`], '解除', () => send({ type: 'unban', address }))));
   }
 
   function connect(): void {
@@ -66,7 +67,7 @@ export function setUpAdmin(): void {
     event.preventDefault();
     connect();
   };
-  element('admin-create').onclick = () => location.assign(`/room/${randomId()}`);
+  setUpCreateRoom(element('admin-create'));
   setInterval(() => {
     if (!overview.hidden) send({ type: 'overview' });
   }, REFRESH_INTERVAL);

@@ -1,6 +1,6 @@
 import type { ListedRoom } from '../shared/protocol.ts';
+import { setUpCreateRoom } from './create-room.ts';
 import { element, fill, roomLink } from './dom.ts';
-import { randomId } from './id.ts';
 
 const REFRESH_INTERVAL = 5000;
 
@@ -19,9 +19,9 @@ export function setUpLobby(): void {
       if (text === shown) return;
       shown = text;
       const rooms: ListedRoom[] = JSON.parse(text);
-      fill('lobby-rooms', '部屋はまだありません。', rooms.map(({ id, members }) => {
+      fill('lobby-rooms', '部屋はまだありません。', rooms.map(({ id, title, members }) => {
         const item = document.createElement('li');
-        item.append(roomLink(id), `${members}人`);
+        item.append(roomLink(id, title), `${members}人`);
         return item;
       }));
     } catch {
@@ -30,7 +30,7 @@ export function setUpLobby(): void {
   }
 
   element('lobby').hidden = false;
-  element('create-room').onclick = () => location.assign(`/room/${randomId()}`);
+  setUpCreateRoom(element('create-room'));
   setInterval(() => {
     if (!document.hidden) void refresh();
   }, REFRESH_INTERVAL);

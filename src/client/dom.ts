@@ -11,9 +11,9 @@ export function fill(id: string, empty: string, rows: readonly HTMLElement[]): v
   element(id).replaceChildren(...(rows.length > 0 ? rows : [none]));
 }
 
-export function roomLink(id: string): HTMLAnchorElement {
+export function roomLink(id: string, title: string): HTMLAnchorElement {
   const link = document.createElement('a');
   link.href = `/room/${id}`;
-  link.textContent = id;
+  link.textContent = title || id;
   return link;
 }

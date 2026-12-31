@@ -2,7 +2,7 @@ import { MAX_LAYERS, isUndoable } from '../shared/op.ts';
 import type { Op } from '../shared/op.ts';
 import { Picture } from '../shared/picture.ts';
 import { WINDOW } from '../shared/protocol.ts';
-import type { ChatMessage, MemberInfo, PersonInfo, RoomInfo, ServerMessage } from '../shared/protocol.ts';
+import type { ChatMessage, MemberInfo, PersonInfo, RoomInfo, RoomSettings, ServerMessage } from '../shared/protocol.ts';
 import type { Bake } from './baker.ts';
 import { costOf } from './cost.ts';
 
@@ -38,6 +38,7 @@ interface Entry {
 }
 
 export class Room {
+  readonly settings: RoomSettings;
   /** 配信先と、その人の番号 */
   readonly #members = new Map<Send, number>();
   /** 部屋にいるとみなす人の番号 */
@@ -63,8 +64,9 @@ export class Room {
   /** 操作と会話の文字列の長さの合計 */
   #textLength = 0;
 
-  constructor(bake: Bake) {
+  constructor(bake: Bake, settings: RoomSettings = { title: '' }) {
     this.#bake = bake;
+    this.settings = settings;
   }
 
   get memberCount(): number {
@@ -72,7 +74,7 @@ export class Room {
   }
 
   get info(): Omit<RoomInfo, 'id'> {
-    return { members: this.#members.size, ops: this.#seq, chats: this.#chats.length };
+    return { ...this.settings, members: this.#members.size, ops: this.#seq, chats: this.#chats.length };
   }
 
   /** 使っているメモリのおおよその量（バイト） */
@@ -95,7 +97,7 @@ export class Room {
     clearTimeout(this.#leaving.get(you));
     this.#present.add(you);
     const entries = this.#entries.map(({ json, by, active }) => `{"op":${json},"active":${active},"mine":${by === you}}`).join();
-    welcome(`{"type":"welcome","seq":${this.#seq},"baked":${this.#baked},"entries":[${entries}],"chats":${JSON.stringify(this.#chats)},"you":${you},"members":${JSON.stringify(this.#memberInfos())},"admin":${person.admin},"moderated":${moderated}}`);
+    welcome(`{"type":"welcome","title":${JSON.stringify(this.settings.title)},"seq":${this.#seq},"baked":${this.#baked},"entries":[${entries}],"chats":${JSON.stringify(this.#chats)},"you":${you},"members":${JSON.stringify(this.#memberInfos())},"admin":${person.admin},"moderated":${moderated}}`);
     this.#members.set(member, you);
     this.#announceMembers(member);
     return you;

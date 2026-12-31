@@ -5,29 +5,36 @@ import { MAX_LIVE_POINTS, parseClientMessage } from '../src/shared/protocol.ts';
 const parse = (value: unknown) => parseClientMessage(JSON.stringify(value));
 
 test('入室要求の表示名は前後の空白を除いて受け取る', () => {
-  assert.deepEqual(parse({ type: 'join', room: 'room_1-A', name: ' さこつ ', session: 's-1', password: 'p' }), {
+  assert.deepEqual(parse({ type: 'join', room: 'room_1-A', name: ' さこつ ', session: 's-1', password: 'p', title: ' お絵かき ' }), {
     type: 'join',
     room: 'room_1-A',
     name: 'さこつ',
     session: 's-1',
     password: 'p',
+    title: 'お絵かき',
   });
-  assert.ok(parse({ type: 'join', room: 'r', name: '🎨'.repeat(20), session: 's', password: '' }));
+  assert.ok(parse({ type: 'join', room: 'r', name: '🎨'.repeat(20), session: 's', password: '', title: '' }));
 });
 
 test('不正な入室要求を断る', () => {
   for (const name of ['', ' \u3000 ', 'あ'.repeat(21), 1]) {
-    assert.equal(parse({ type: 'join', room: 'r', name, session: 's', password: '' }), null);
+    assert.equal(parse({ type: 'join', room: 'r', name, session: 's', password: '', title: '' }), null);
   }
   for (const room of ['', '../a', 'あ', 'a'.repeat(65), null]) {
-    assert.equal(parse({ type: 'join', room, name: 'n', session: 's', password: '' }), null);
+    assert.equal(parse({ type: 'join', room, name: 'n', session: 's', password: '', title: '' }), null);
   }
 });
 
 test('合言葉のない入室要求を断る', () => {
-  assert.equal(parse({ type: 'join', room: 'r', name: 'n', password: '' }), null);
-  assert.equal(parse({ type: 'join', room: 'r', name: 'n', session: 's' }), null);
-  assert.equal(parse({ type: 'join', room: 'r', name: 'n', session: 's', password: 'a'.repeat(101) }), null);
+  assert.equal(parse({ type: 'join', room: 'r', name: 'n', password: '', title: '' }), null);
+  assert.equal(parse({ type: 'join', room: 'r', name: 'n', session: 's', title: '' }), null);
+  assert.equal(parse({ type: 'join', room: 'r', name: 'n', session: 's', password: 'a'.repeat(101), title: '' }), null);
+});
+
+test('部屋の名前は、空か、30文字までを受け取る', () => {
+  const join = (title: unknown) => parse({ type: 'join', room: 'r', name: 'n', session: 's', password: '', title });
+  for (const title of ['', '🎨'.repeat(30)]) assert.ok(join(title));
+  for (const title of ['あ'.repeat(31), 1, undefined]) assert.equal(join(title), null);
 });
 
 test('途中の線は、描き方と点を検証する', () => {
