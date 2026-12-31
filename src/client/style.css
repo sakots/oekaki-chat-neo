@@ -88,6 +88,15 @@ button:disabled {
   font-size: 26px;
 }
 
+#admin-link {
+  margin: 16px 0 0;
+  font-size: 13px;
+}
+
+#admin-link a {
+  color: var(--accent);
+}
+
 #entry-form,
 #password-field,
 #admin-login {
