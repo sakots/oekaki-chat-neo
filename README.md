@@ -82,7 +82,7 @@ chmod 600 .env   # 他のユーザーに合言葉を読まれないようにす�
 
 1. 選んだほうのソフトを入れます。
    - Tailscale: [ダウンロード](https://tailscale.com/download)して、ログインします。Linuxでは `sudo tailscale set --operator=$USER` も実行します。
-   - Cloudflare: [cloudflared](https://developers.cloudflare.com/tunnel/downloads/)を入れます。
+   - Cloudflare: [cloudflaredを入れます](#cloudflaredを入れる)。
 2. `.env` に2行書きます。`HOST` は書きません。
 
    ```bash
@@ -108,15 +108,7 @@ chmod 600 .env   # 他のユーザーに合言葉を読まれないようにす�
 
 #### Cloudflare Tunnelを使う
 
-1. ドメインをCloudflareで管理します。他社で買ったドメインは、ネームサーバーをCloudflareに変えます。
-2. [Cloudflareの手順](https://developers.cloudflare.com/tunnel/get-started/)でトンネルを作り、PCで `cloudflared` を常駐させます。
-3. トンネルに公開するホスト名（例: `chat.example.com`）を追加し、転送先を `http://127.0.0.1:3000` にします。
-4. `.env` に次のように書き、`pnpm start` で起動します。
-
-   ```bash
-   ADMIN_PASSWORD='12文字以上の推測できない合言葉'
-   ADDRESS_HEADER=CF-Connecting-IP
-   ```
+「cloudflaredの使い方」の[固定のURLで公開する](#固定のurlで公開する)の手順で設定します。
 
 #### Caddyを使う
 
@@ -141,6 +133,126 @@ chmod 600 .env   # 他のユーザーに合言葉を読まれないようにす�
 - `TUNNEL` と `HOST` は、書かないか空にします。
 - `ADMIN_PASSWORD` と `ADDRESS_HEADER` は、忘れても起動します。合言葉がないと、誰でも部屋を作れます。ヘッダーの指定がないと、全員が同じIPとみなされ、荒らしだけを入室禁止にできません。
 - `https://chat.example.com/admin` で部屋を作り、スマートフォンのモバイル回線など、別の回線から入室します。管理画面から入った部屋でその人を追い出し、入り直せないことを確かめます。
+
+### cloudflaredの使い方
+
+`cloudflared` は、PCからCloudflareへ接続し、参加者の通信をその接続で絵チャNEOに届けるソフトです。PCの側から接続するので、ルーターの設定は要りません。使い方は2つあります。
+
+| | すぐ試す（Quick Tunnel） | 固定のURLで公開する |
+| --- | --- | --- |
+| Cloudflareのアカウントとドメイン | 不要 | 必要 |
+| URL | 起動するたびに変わる | 変わらない |
+| `cloudflared` を動かすもの | 絵チャNEO | OS（常駐） |
+| `.env` に書くもの | `TUNNEL=cloudflare` | `ADDRESS_HEADER=CF-Connecting-IP` |
+
+2つの設定を混ぜないでください。固定のURLで公開するときに `TUNNEL` を書くと、別のURLでも公開されます。
+
+#### cloudflaredを入れる
+
+Debian・Ubuntu:
+
+```bash
+curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg | sudo tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null
+echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' | sudo tee /etc/apt/sources.list.d/cloudflared.list
+sudo apt-get update && sudo apt-get install cloudflared
+```
+
+macOS（Homebrew）:
+
+```bash
+brew install cloudflared
+```
+
+Windowsと他のLinuxは、[ダウンロードのページ](https://developers.cloudflare.com/tunnel/downloads/)から入れます。Windowsでは、64ビット版のMSIを選びます。
+
+新しいターミナルを開き、版が表示されれば準備は完了です。
+
+```bash
+cloudflared --version
+```
+
+#### すぐ試す
+
+1. `.env` に次のように書きます。
+
+   ```bash
+   ADMIN_PASSWORD='12文字以上の推測できない合言葉'
+   TUNNEL=cloudflare
+   ```
+
+2. `pnpm start` で起動します。`cloudflared` は一緒に起動するので、自分で動かす必要はありません。
+3. `cloudflared` のログに続いて、次のように表示されます。
+
+   ```text
+   公開URL: https://xxxx-xxxx-xxxx.trycloudflare.com/
+   管理画面: https://xxxx-xxxx-xxxx.trycloudflare.com/admin
+   ```
+
+4. 管理画面を開いて部屋を作り、部屋のURLを共有します。
+5. 終えるときは、`Ctrl+C` でサーバーを止めます。公開も一緒に終わります。
+
+途中で `cloudflared` が終了すると、5秒後に開き直します。このときURLが変わるので、新しいURLを共有し直してください。部屋の絵は残ります。
+
+#### 固定のURLで公開する
+
+Cloudflareの画面の項目名は、変わることがあります。違うときは[公式の手順](https://developers.cloudflare.com/tunnel/get-started/)を見てください。
+
+1. [Cloudflareのアカウント](https://dash.cloudflare.com/sign-up)を作り、[ドメインを追加](https://developers.cloudflare.com/fundamentals/manage-domains/add-site/)します。他社で買ったドメインは、買った会社の画面で、ネームサーバーをCloudflareが示すものに変えます。
+2. 先に絵チャNEOを準備します。`.env` に次のように書き、`pnpm start` で起動します。`TUNNEL` と `HOST` は、書かないか空にします。
+
+   ```bash
+   ADMIN_PASSWORD='12文字以上の推測できない合言葉'
+   ADDRESS_HEADER=CF-Connecting-IP
+   ```
+
+3. [Cloudflareの管理画面](https://dash.cloudflare.com/?to=/:account/tunnels)で「Networking」→「Tunnels」→「Create Tunnel」を選び、名前（例: `oekaki-chat`）を付けて作ります。
+4. PCのOSを選び、「Install and Run」に表示されたコマンドをPCで実行します。`cloudflared` を入れてあれば、次のコマンドだけで常駐します。Windowsでは、管理者として開いたコマンドプロンプトで、`sudo` を付けずに実行します。
+
+   ```bash
+   sudo cloudflared service install <トークン>
+   ```
+
+5. つながったら「Continue」を選びます。トンネルの一覧で「Healthy」と表示されていれば成功です。
+6. トンネルを開き、「Routes」の「Add route」→「Published application」で、公開するURLを決めます。DNSの設定は自動で追加されます。
+
+   | 項目 | 入れるもの |
+   | --- | --- |
+   | Hostname | サブドメイン（例: `chat`）を入れ、ドメインを選ぶ |
+   | Service URL | `http://127.0.0.1:3000`（`PORT` を変えたときは、その番号） |
+
+7. `https://chat.example.com/admin` を開いて部屋を作り、部屋のURLを共有します。[公開する前に確かめる](#公開する前に確かめる)ことも行ってください。
+
+**トークンは合言葉と同じように扱ってください。** 知っている人は、誰でもこのトンネルを動かせます。漏れたときは、トンネルの「Overview」の「Rotate token」で「Also disconnect existing replicas」も選んで作り直し、下の「やめる」のコマンドの後に、新しいトークンで入れ直します。
+
+`cloudflared` はPCの起動時に自動で動きますが、絵チャNEOは自動では起動しません。PCを再起動したら、`pnpm start` を実行してください。
+
+#### 常駐したcloudflaredを操作する
+
+Linuxのコマンドです。
+
+| すること | コマンド |
+| --- | --- |
+| 状態を見る | `systemctl status cloudflared` |
+| ログを見る | `sudo journalctl -u cloudflared -f` |
+| 公開を一時的に止める | `sudo systemctl stop cloudflared` |
+| 公開を再開する | `sudo systemctl start cloudflared` |
+| 更新する（aptで入れたとき） | `sudo apt-get update && sudo apt-get install --only-upgrade cloudflared && sudo systemctl restart cloudflared` |
+| やめる | `sudo cloudflared service uninstall` |
+
+止めてもPCを再起動すると、また公開されます。公開をやめるときは「やめる」のコマンドを実行し、Cloudflareの管理画面でトンネルも削除します。macOSとWindowsでの更新は、[公式の手順](https://developers.cloudflare.com/tunnel/guides/update-cloudflared/)を見てください。
+
+#### つながらないとき
+
+| 症状 | 確かめること |
+| --- | --- |
+| `cloudflared が見つかりません` と出て起動しない | `cloudflared --version` が動くか。入れた直後なら、ターミナルを開き直す |
+| Quick TunnelのURLが開けない | 表示された直後は使えないことがある。少し待って開き直す |
+| `Error 1033` | `cloudflared` がつながっていない。常駐しているか、PCがスリープしていないかを確かめる |
+| `502 Bad Gateway` | 絵チャNEOが動いていないか、「Service URL」が違う。PCで `http://127.0.0.1:3000/` が開けるか確かめる |
+| ログに `Failed to dial a quic connection` | ファイアウォールが、外へ向かう7844番（UDPとTCP）を止めていないか |
+| `cloudflared service is already installed` | 常駐できるのは1台に1つ。使っているトンネルに「Add route」で追加するか、`service uninstall` をしてから入れ直す |
+| `An A, AAAA, or CNAME record with that host already exists` | 同じ名前のDNSの設定がある。別のサブドメインにするか、古い設定を消す |
+| 追い出した人がすぐ入り直せる、20人ほどで満員になる | 固定のURLで `ADDRESS_HEADER=CF-Connecting-IP` を書き忘れていないか。忘れると、全員が運営者と同じIPとみなされる |
 
 ### 運営者の管理
 
