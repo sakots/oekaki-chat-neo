@@ -181,6 +181,9 @@ function acceptConnection(shared: Shared, socket: WebSocket, visitor: Visitor): 
   const openAdmin = (password: string) => {
     clearTimeout(joinTimer);
     if (!visitor.joins.take()) return refuse('続けて試しすぎています。少し待ってからやり直してください。');
+    if (options.adminPassword === undefined) {
+      return refuse('ADMIN_PASSWORD が設定されていないため、管理画面は使えません。.env に設定して、サーバーを起動し直してください。');
+    }
     if (logIn(password)) sendOverview();
   };
 

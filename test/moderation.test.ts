@@ -167,7 +167,7 @@ test('続けて送りすぎた通報は断る', async (t) => {
 test('合言葉が違うか、設定していなければ、管理画面を使えない', async () => {
   const { to } = await open();
   assert.equal((await admit(to, 'wrong')).of('refused').length, 1);
-  assert.equal((await admit(await listen({}), '')).of('refused').length, 1);
+  assert.match((await admit(await listen({}), 'any')).of('refused')[0]!.reason, /ADMIN_PASSWORD/);
   const guest = await join('r', 'n', 's', { to });
   guest.send({ type: 'closeRoom', room: 'r' });
   await once(guest.socket, 'close', { signal: AbortSignal.timeout(5000) });
