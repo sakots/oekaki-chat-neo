@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { CANVAS_HEIGHT, CANVAS_WIDTH } from '../shared/op.ts';
 import type { BanInfo, Report } from '../shared/protocol.ts';
 import type { Room, RoomRecord } from './room.ts';
 
@@ -26,6 +27,7 @@ export class Store {
     mkdirSync(this.#roomsDir, { recursive: true, mode: 0o700 });
   }
 
+  /** キャンバスの大きさが違う部屋は返さない。その記録は、次の保存で消える */
   loadRooms(): RoomRecord[] {
     const records: RoomRecord[] = [];
     for (const name of readdirSync(this.#roomsDir)) {
@@ -34,7 +36,9 @@ export class Store {
       else if (name.endsWith('.tmp')) rmSync(path);
     }
     for (const { id } of records) this.#saved.set(id, undefined);
-    return records;
+    const usable = records.filter(({ canvas }) => canvas?.[0] === CANVAS_WIDTH && canvas[1] === CANVAS_HEIGHT);
+    if (usable.length < records.length) console.log(`キャンバスの大きさが変わったため、保存済みの部屋を${records.length - usable.length}件消します。`);
+    return usable;
   }
 
   loadAdmin(): { bans: BanInfo[]; reports: Report[] } | undefined {

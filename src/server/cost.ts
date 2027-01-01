@@ -14,7 +14,7 @@ export function costOf(op: Op): number {
       const area = (size + 1) ** 2;
       const perDot = tool === WATER ? 0.005 + area * 0.0003 : Math.min(0.04, 0.005 + area * 0.0001);
       // マスクがあると、引き始めにレイヤー全体を調べる
-      return (op.mask ? 20 : 5) + length * perDot;
+      return (op.mask ? 45 : 8) + length * perDot;
     }
     case 'shape':
     case 'text':
@@ -22,10 +22,15 @@ export function costOf(op: Op): number {
     case 'flood':
     case 'replace':
     case 'mergeLayers':
-      return 100;
+      return 300;
     case 'merge':
+      return 20 + ((op.rect.right - op.rect.left) * (op.rect.bottom - op.rect.top)) / 2300;
     case 'mergeVisible':
-      return 200;
+      return 1000;
+    case 'transform':
+    case 'copy':
+    case 'clear':
+      return 25;
     default:
       return 10;
   }

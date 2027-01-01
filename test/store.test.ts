@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join as pathOf } from 'node:path';
 import { test } from 'node:test';
@@ -115,6 +115,27 @@ test('入室禁止と通報は残り、運営者が消した部屋は記録ご�
 
   const third = await start({ dataDir, adminPassword });
   assert.deepEqual(await (await fetch(`http://127.0.0.1:${third.port}/rooms`)).json(), [{ id: 'r', title: '', members: 0 }]);
+});
+
+test('キャンバスの大きさが違う部屋だけを、記録ごと捨てる', async (t) => {
+  const dataDir = await folder(t);
+  const first = await start({ dataDir });
+  for (const id of ['old', 'new']) {
+    const a = await join(id, 'n', 's', { to: first.port });
+    a.draw('a-1');
+    await a.until(() => a.ops().length === 1);
+  }
+  await first.stop();
+  const path = pathOf(dataDir, 'rooms', `${Buffer.from('old').toString('hex')}.json`);
+  const record = JSON.parse(await readFile(path, 'utf8'));
+  await writeFile(path, JSON.stringify({ ...record, canvas: undefined }));
+
+  const second = await start({ dataDir });
+  assert.equal((await join('old', 'n', 's', { to: second.port })).ops().length, 0);
+  assert.equal((await join('new', 'n', 's', { to: second.port })).ops().length, 1);
+  await second.stop();
+  const third = await start({ dataDir });
+  assert.equal((await join('new', 'n', 's', { to: third.port })).ops().length, 1);
 });
 
 test('書きかけの記録は無視し、読めない記録があれば場所を示して起動しない', async (t) => {

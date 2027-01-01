@@ -34,11 +34,11 @@ test('線以外の範囲外の値を断る', () => {
   assert.ok(parseOp(text));
   const invalid = [
     null, [], { type: 'unknown', id: 'a', layer: '0' }, { type: 'clear' },
-    { ...stroke, type: 'shape', draw: 4, rect: { ...rect, right: 1281 } },
+    { ...stroke, type: 'shape', draw: 4, rect: { ...rect, right: 1921 } },
     { ...stroke, type: 'shape', draw: 4, rect: { ...rect, left: 10 } },
     { ...stroke, type: 'shape', draw: 4, tool: 1, rect },
     { ...text, runs: [1, 100] }, { ...text, runs: [-1, 5] },
-    { type: 'flood', id: 'a', layer: '0', tool: 0, color: '#000000', alpha: 255, texture: 0, x: 1280, y: 0 },
+    { type: 'flood', id: 'a', layer: '0', tool: 0, color: '#000000', alpha: 255, texture: 0, x: 1920, y: 0 },
     { type: 'move', id: 'a', layer: '0', target: '0' }, { type: 'undo', id: 'a' }, { type: 'redo', id: 'a', target: '' },
     { type: 'property', id: 'a', layer: '0', name: 'n'.repeat(41), mode: 'normal' },
     { type: 'property', id: 'a', layer: '0', name: 'n', mode: 'screen' },

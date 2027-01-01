@@ -10,8 +10,8 @@ import {
   SOFT_ERASER, WATER, baseTool, maxSizeFor,
 } from '../neo/tools.ts';
 
-export const CANVAS_WIDTH = 1280;
-export const CANVAS_HEIGHT = 800;
+export const CANVAS_WIDTH = 1920;
+export const CANVAS_HEIGHT = 1200;
 export const MAX_LAYERS = 10;
 /** 1本の線の点の数 */
 export const MAX_POINTS = 5000;

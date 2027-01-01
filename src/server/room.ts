@@ -1,4 +1,4 @@
-import { MAX_LAYERS, isUndoable } from '../shared/op.ts';
+import { CANVAS_HEIGHT, CANVAS_WIDTH, MAX_LAYERS, isUndoable } from '../shared/op.ts';
 import type { Op } from '../shared/op.ts';
 import { Picture } from '../shared/picture.ts';
 import { WINDOW } from '../shared/protocol.ts';
@@ -30,6 +30,8 @@ export interface Person {
 /** 再起動の後に続けるための、部屋の記録 */
 export interface RoomRecord {
   id: string;
+  /** キャンバスの幅と高さ */
+  canvas: [number, number];
   settings: RoomSettings;
   seq: number;
   baked: BakedPicture | null;
@@ -108,7 +110,7 @@ export class Room {
   record(id: string): string {
     const entries = this.#entries.map(({ json, by, active }) => `{"op":${json},"by":${by},"active":${active}}`).join();
     const rest: Omit<RoomRecord, 'baked' | 'entries'> = {
-      id, settings: this.settings, seq: this.#seq, layers: [...this.#layers], knownIds: [...this.#knownIds], people: this.#people, chats: this.#chats,
+      id, canvas: [CANVAS_WIDTH, CANVAS_HEIGHT], settings: this.settings, seq: this.#seq, layers: [...this.#layers], knownIds: [...this.#knownIds], people: this.#people, chats: this.#chats,
     };
     return `{"baked":${this.#baked},"entries":[${entries}],${JSON.stringify(rest).slice(1)}`;
   }
