@@ -21,7 +21,7 @@
 コマンドを打たずに、管理ウィンドウから起動できます。
 
 1. [Node.js](https://nodejs.org/ja/download) 26以上を、Windows用のインストーラー（.msi）で入れます。
-2. このリポジトリを[ZIPでダウンロード](https://github.com/sakots/oekaki-chat-neo/archive/refs/heads/main.zip)し、「すべて展開」で好きな場所に展開します。
+2. [最新のリリース](https://github.com/sakots/oekaki-chat-neo/releases/latest)のAssetsから `oekaki-chat-neo_vx.x.x.zip`（`x.x.x` は版の番号）をダウンロードし、「すべて展開」で好きな場所に展開します。
 3. 展開したフォルダーの `start-windows.cmd` をダブルクリックします。「WindowsによってPCが保護されました」と出たら、「詳細情報」→「実行」を選びます。
 4. 管理ウィンドウで公開する範囲と運営者の合言葉を決め、「起動」を押します。初回は必要な部品を入れるので、インターネット接続が必要です。
 5. 表示されたURLの「管理画面」を開いて部屋を作り、部屋のURLを共有します。「このPCだけで開けます」と出るURLは、他の人には開けません。
@@ -30,13 +30,13 @@
 - **ウィンドウを閉じる:** サーバーは動き続けます。もう一度 `start-windows.cmd` を開くと、同じ管理ウィンドウに戻ります。
 - **LANで使う:** 初回に「Windowsセキュリティ」の確認が出たら、プライベートネットワークでのNode.jsの通信を許可します。
 - **設定:** `.env` に保存します。管理ウィンドウにない設定は、[設定](#設定)を見て `.env` に書きます。
-- **更新:** 終了してから新しいZIPを別の場所に展開し、前のフォルダーの `.env` と `data` を移します。
+- **更新:** 終了してから、[最新のリリース](https://github.com/sakots/oekaki-chat-neo/releases/latest)のZIPを別の場所に展開し、前のフォルダーの `.env` と `data` を移します。
 
 ## 準備
 
 Windowsの管理ウィンドウを使わず、コマンドで動かすときの手順です。
 
-Node.js 26.12（`mise.toml` の版）とpnpmが必要です。
+Node.js 26.12（`mise.toml` の版）とpnpmが必要です。[最新のリリース](https://github.com/sakots/oekaki-chat-neo/releases/latest)のAssetsから `7z`・`tar.gz`・`zip` のどれか1つをダウンロードして展開し、そのフォルダーで実行します。
 
 ```bash
 pnpm install
