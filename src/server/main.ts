@@ -1,6 +1,7 @@
 import type { AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import type { Notice } from '../shared/notice.ts';
 import { MAX_PASSWORD_LENGTH } from '../shared/protocol.ts';
 import { DEFAULTS, createServer } from './server.ts';
 import { TUNNELS, openTunnel } from './tunnel.ts';
@@ -23,22 +24,31 @@ const server = createServer(new URL('../../dist/client/', import.meta.url), {
 });
 // 端末と pnpm の両方から続けて届いても、保存の途中で終わらないように、すべて受ける。
 // process.exit() で終わると exit が起き、トンネルも閉じる
-for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-  process.on(signal, async () => {
-    await server.stop();
-    process.exit();
-  });
-}
-server.listen(Number(process.env.PORT || 3000), host, () => {
+const stop = async () => {
+  await server.stop();
+  process.exit();
+};
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, stop);
+// 管理ウィンドウから起動したときは、止める指示が通信で届く。管理ウィンドウが落ちると、通信が切れる
+process.on('message', stop);
+process.on('disconnect', stop);
+
+const requestedPort = Number(process.env.PORT || 3000);
+// ws もこのエラーを受けて投げ直すので、先に受ける
+server.prependListener('error', (error: NodeJS.ErrnoException) => {
+  throw error.code === 'EADDRINUSE' ? new Error(`ポート ${requestedPort} は、ほかのソフトが使っています。`) : error;
+});
+server.listen(requestedPort, host, () => {
   const { port } = server.address() as AddressInfo;
   if (tunnel) {
+    process.send?.({ type: 'listening', urls: [] } satisfies Notice);
     openTunnel(tunnel, `http://127.0.0.1:${port}`);
     return;
   }
   const addresses = host === '0.0.0.0' || host === '::' ? localAddresses() : [host];
-  for (const address of addresses) {
-    console.log(`http://${address.includes(':') ? `[${address}]` : address}:${port}/`);
-  }
+  const urls = addresses.map((address) => `http://${address.includes(':') ? `[${address}]` : address}:${port}/`);
+  for (const url of urls) console.log(url);
+  process.send?.({ type: 'listening', urls } satisfies Notice);
 });
 
 /** 荒らし対策が効かない設定では公開しない */

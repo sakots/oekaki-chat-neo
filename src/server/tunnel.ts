@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import type { Notice } from '../shared/notice.ts';
 
 const REOPEN_DELAY = 5000;
 
@@ -44,6 +45,7 @@ export function openTunnel(tunnel: Tunnel, target: string, reopening = false): v
       if (!url) return;
       opened = true;
       console.log(`\n公開URL: ${url}/\n管理画面: ${url}/admin\n`);
+      process.send?.({ type: 'public', url: `${url}/` } satisfies Notice);
     });
   }
   child.on('error', (error: NodeJS.ErrnoException) => {
@@ -53,6 +55,7 @@ export function openTunnel(tunnel: Tunnel, target: string, reopening = false): v
     process.off('exit', close);
     // 1度も開けないのは設定の誤り。開いた後なら、部屋の絵を失わないようにサーバーは残す
     if (!opened && !reopening) process.exit(1);
+    process.send?.({ type: 'public', url: null } satisfies Notice);
     console.error(`トンネルが閉じました。${REOPEN_DELAY / 1000}秒後に開き直します。`);
     setTimeout(openTunnel, REOPEN_DELAY, tunnel, target, true);
   });

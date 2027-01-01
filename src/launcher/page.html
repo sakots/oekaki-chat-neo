@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>絵チャNEO サーバー</title>
+<style>
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0 auto; padding: 20px; max-width: 760px; min-height: 100vh; display: flex; flex-direction: column; gap: 16px; background: #f7f4ed; color: #25272c; font: 15px/1.6 system-ui, sans-serif; }
+  header, .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 22px; }
+  h2 { margin: 0 0 6px; font-size: 16px; }
+  #state { padding: 2px 12px; border-radius: 12px; background: #d9d6cf; font-weight: bold; }
+  #state.running { background: #1f6f78; color: #fff; }
+  .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  button { padding: 7px 16px; border: 1px solid #8f9a98; border-radius: 4px; background: #fff; color: inherit; font: inherit; cursor: pointer; }
+  button.main { border-color: #1f6f78; background: #1f6f78; color: #fff; font-weight: bold; }
+  button:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 2px solid #1f6f78; outline-offset: 2px; }
+  a { color: #1f6f78; }
+  p { margin: 0; }
+  small { color: #5a605f; }
+  #error { color: #a8282b; font-weight: bold; }
+  fieldset { margin: 0; padding: 14px; border: 1px solid #b9c2c0; border-radius: 4px; display: grid; gap: 8px; }
+  input:not([type=radio]) { padding: 6px 8px; border: 1px solid #8f9a98; border-radius: 4px; font: inherit; }
+  #password { flex: 1; min-width: 0; }
+  #port { width: 7em; }
+  #urls { margin: 0; padding: 0; list-style: none; }
+  #urls li { padding: 8px 0; border-bottom: 1px solid #b9c2c0; }
+  #log { flex: 1; min-height: 160px; margin: 0; padding: 10px; overflow: auto; flex-basis: 160px; background: #25272c; color: #e6e6e6; font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #log a { color: #8fd3dc; }
+</style>
+</head>
+<body>
+<header>
+  <h1>絵チャNEO</h1>
+  <span id="state" role="status">接続中</span>
+  <span class="grow"></span>
+  <button id="stop" type="button" hidden>停止</button>
+  <button id="quit" type="button">終了</button>
+</header>
+<p id="error" role="alert" hidden></p>
+
+<section id="running" hidden>
+  <h2>URL</h2>
+  <ul id="urls"></ul>
+  <p id="waiting" hidden>公開URLを準備しています。Tailscaleを初めて使うときは、下の記録に出るURLを開いて許可してください。</p>
+  <p><small>部屋を作る・参加者を追い出すなどの操作は、「管理画面」で行います。このウィンドウを閉じても、サーバーは動き続けます。</small></p>
+</section>
+
+<form id="settings">
+  <fieldset>
+    <legend>設定</legend>
+    <label><input type="radio" name="scope" value="local"> このPCだけで使う</label>
+    <label><input type="radio" name="scope" value="lan"> 同じ家やLANの人と使う</label>
+    <label><input type="radio" name="scope" value="cloudflare"> インターネットに公開する（Cloudflare・URLは毎回変わる）</label>
+    <label><input type="radio" name="scope" value="tailscale"> インターネットに公開する（Tailscale・URLは変わらない）</label>
+    <p id="need-cloudflare" hidden><small>先に <a href="https://developers.cloudflare.com/tunnel/downloads/" target="_blank" rel="noopener">cloudflared</a>（64ビット版のMSI）を入れてください。入れたら、絵チャNEOを終了して開き直します。</small></p>
+    <p id="need-tailscale" hidden><small>先に <a href="https://tailscale.com/download/windows" target="_blank" rel="noopener">Tailscale</a> を入れて、ログインしてください。入れたら、絵チャNEOを終了して開き直します。</small></p>
+    <label for="password">運営者の合言葉（12〜100文字。空にすると、誰でも部屋を作れます）</label>
+    <div class="row">
+      <input id="password" type="password" minlength="12" maxlength="100" autocomplete="off">
+      <button id="show-password" type="button" aria-pressed="false">表示</button>
+    </div>
+    <label>ポート <input id="port" type="number" min="1" max="65535" required></label>
+    <div><button id="start" class="main">起動</button></div>
+  </fieldset>
+</form>
+
+<h2>記録</h2>
+<pre id="log" tabindex="0"></pre>
+<script type="module" src="/page.js"></script>
+</body>
+</html>
