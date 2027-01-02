@@ -12,7 +12,7 @@ import {
 
 export const CANVAS_WIDTH = 1920;
 export const CANVAS_HEIGHT = 1200;
-export const MAX_LAYERS = 10;
+export const MAX_LAYERS = 7;
 /** 1本の線の点の数 */
 export const MAX_POINTS = 5000;
 export const MAX_LAYER_NAME_LENGTH = 40;

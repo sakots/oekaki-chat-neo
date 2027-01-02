@@ -361,14 +361,14 @@ test('メモリの上限に達したら、新しい部屋と操作を断り、�
   assert.deepEqual((await join('full', 'n', 's', { to })).ops(), a.ops());
 });
 
-test('レイヤーの枚数を1〜10枚に保つ', () => {
+test('レイヤーの枚数を1〜7枚に保つ', () => {
   const room = new Room(bakeNow);
-  for (let i = 0; i < 8; i++) assert.equal(room.submit({ type: 'add', id: `l${i}` }, 1), undefined);
+  for (let i = 0; i < 5; i++) assert.equal(room.submit({ type: 'add', id: `l${i}` }, 1), undefined);
   assert.ok(room.submit({ type: 'add', id: 'over' }, 1));
-  for (const layer of ['0', '1', 'l0', 'l1', 'l2', 'l3', 'l4', 'l5', 'l6']) {
+  for (const layer of ['0', '1', 'l0', 'l1', 'l2', 'l3']) {
     assert.equal(room.submit({ type: 'remove', id: `r-${layer}`, layer }, 1), undefined);
   }
-  assert.ok(room.submit({ type: 'remove', id: 'last', layer: 'l7' }, 1));
+  assert.ok(room.submit({ type: 'remove', id: 'last', layer: 'l4' }, 1));
 });
 
 test('部屋の一覧は、ID・人数・名前だけを、人数の多い順に返し、設定は作った後に変わらず、出さない部屋は含めない', async () => {
